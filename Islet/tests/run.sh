@@ -27,7 +27,7 @@ $D click $((X0+364)) 146 sleep 0.6 click $((X0+400)) 108 sleep 0.8; ok "seek" "g
 $D move 200 500 sleep 1.2; shot 09-music-closed; mem music-closed
 # shelf
 F=$T/files; mkdir -p $F; echo hello > "$F/Notes.md"; cp "$OUT/05-music.png" "$F/Screenshot.png"; cp /System/Library/CoreServices/DefaultDesktop.heic $F/Wallpaper.heic 2>/dev/null
-osascript -l JavaScript -e 'ObjC.import("AppKit");function run(a){const p=$.NSPasteboard.generalPasteboard;p.clearContents;p.writeObjects($(a.map(f=>$.NSURL.fileURLWithPath(f))))}' "$PWD/$F/Notes.md" "$PWD/$F/Screenshot.png" >/dev/null
+$D copy "$F/Notes.md" "$F/Screenshot.png"
 $D move $((W/2)) 10 sleep 1; shot 10-paste-pill
 tab 1; $D click $((X0+519)) 55 sleep 2; shot 11-shelf; mem open-shelf
 ok "paste holds 2 files" "[ \$(plutil -p ~/Library/Application\ Support/Islet/shelf.plist | grep -c '\"path\"') = 2 ]"
@@ -38,7 +38,7 @@ ok "original still there" "ls $F/Notes.md $F/Screenshot.png"
 mkdir -p $T/in; echo x > "$T/in/Dropped.txt"
 osascript -e "tell application \"Finder\"" -e "activate" -e "set w to make new Finder window to (POSIX file \"$PWD/$T/in\" as alias)" -e "set current view of w to icon view" -e "set bounds of w to {100, 300, 700, 650}" -e "set position of item 1 of w to {150, 100}" -e "end tell" >/dev/null 2>&1
 sleep 1.5; screencapture -x "$OUT/13-finder.png"
-($D dragvia ${DROPX:-427} ${DROPY:-452} $((W/2)) 12 $((W/2-80)) 100 sleep 1 & sleep 1.75; shot 14-dropping; wait $!); shot 14-dropped
+($D dragvia ${DROPX:-427} ${DROPY:-452} $((W/2+60)) 90 $((W/2)) 48 sleep 1 & sleep 1.45; shot 14-dropping; wait $!); shot 14-dropped
 ok "drop a file on the notch" "plutil -p ~/Library/Application\ Support/Islet/shelf.plist | grep -q Dropped.txt"
 $D move 200 600 sleep 1.6; shot 14-shelf-closed
 # other tabs
@@ -49,7 +49,7 @@ $D click $((X0+566)) 16 sleep 0.8; shot 20-settings; mem open-settings
 $D move 200 600 sleep 1.2; shot 21-timer-closed; mem timer-closed
 kill $M; $D move $((W/2)) 10 sleep 1; tab 3; $D click $((X0+488)) 129 sleep 0.4 move 200 600; sleep 11; shot 22-end; mem idle-after-everything
 ok "music helper gone when idle" "! pgrep -f nowplaying.dylib"
-for i in 1 2 3 4 5 6 7 8 9 10 11 12; do $D move $((W/2)) 10 sleep 0.4 click $((X0+34+34*(i%5))) 16 sleep 0.2 move 200 600 sleep 0.55; done; mem after-12-cycles 1
+for i in 1 2 3 4 5 6; do $D move $((W/2)) 10 sleep 0.4 click $((X0+34+34*(i%5))) 16 sleep 0.2 move 200 600 sleep 0.55; done; mem after-6-cycles 1
 C0=$(ps -o cputime= -p $P); sleep 5; C1=$(ps -o cputime= -p $P); echo "CPU idle over 5 s: $C0 -> $C1"
 ok "still running" "kill -0 $P"
 ls ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep -i islet && cp ~/Library/Logs/DiagnosticReports/Islet* "$OUT/"

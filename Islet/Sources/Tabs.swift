@@ -326,7 +326,7 @@ final class StatsTab: Tab {
     private var dials: [Dial] = []
     private var netIn: Text!, netOut: Text!, disk: Text!, diskBar: Layer!, power: Text!, powerBar: Layer!
     private static var history: [[Float]] = [[], [], []]
-    private static let points = 40
+    private static let points = 30
     override var interval: Double { 1 }
 
     override func build() {
@@ -474,12 +474,12 @@ final class ToolsTab: Tab {
         let list: [(StaticString, String, String, () -> Void)] = [
             (Icon.coffee, "Keep awake", "Off", { [unowned self] in Self.awake.toggle(); self.reload() }),
             (Icon.snip, "Snip", "To the shelf", { [unowned self] in self.ui.close(); Self.snip() }),
-            (Icon.text, "Grab text", "Screen to clipboard", { [unowned self] in self.ocr() }),
+            (Icon.text, "Grab text", "To the clipboard", { [unowned self] in self.ocr() }),
             (Icon.pipette, "Pick colour", "Copies the hex", { [unowned self] in self.pick() }),
             (Icon.moon, "Dark mode", "", { [weak self] in Child.helper(["--dark", "toggle"]) { Self.dark = $0.hasPrefix("1"); self?.reload() } }),
             (Icon.mic, "Microphone", "", { [weak self] in Child.helper(["--mic", "toggle"]) { Self.setMic($0); self?.reload() } }),
             (Icon.displayOff, "Display off", "Sleeps the screen", { [unowned self] in self.ui.close(now: true); Child.run("/usr/bin/pmset", ["displaysleepnow"]) }),
-            (Icon.lock, "Lock", "Needs your password", { [unowned self] in self.ui.close(now: true); Child.helper(["--lock"]) }),
+            (Icon.lock, "Lock", "Locks right away", { [unowned self] in self.ui.close(now: true); Child.helper(["--lock"]) }),
         ]
         for (i, t) in list.enumerated() {
             let b = makeButton(CGRect(x: 22 + CGFloat(i % 4) * 140, y: 10 + CGFloat(i / 4) * 69, width: 136, height: 63), radius: 16, label: t.1,

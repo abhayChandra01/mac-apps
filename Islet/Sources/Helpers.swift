@@ -1,3 +1,6 @@
+#if NOHELPERS
+enum Helpers { static func run(_ a: [String]) -> Bool { false } }
+#else
 import AppKit
 import CoreAudio
 import QuickLookThumbnailing
@@ -148,3 +151,4 @@ enum Helpers {
         unsafeBitCast(f, to: Lock.self)()
     }
 }
+#endif

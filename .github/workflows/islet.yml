@@ -18,6 +18,7 @@ jobs:
         run: |
           mkdir -p ../out; exec > >(tee ../out/log.txt) 2>&1
           ARCHS=arm64 ./build.sh && DEEP=1 ./tests/run.sh ../out
+          [ ! -x tests/bench.sh ] || ./tests/bench.sh
       - name: Pack the app
         if: always()
         run: '[ ! -d Islet/build/Islet.app ] || ditto -c -k --keepParent Islet/build/Islet.app out/Islet.zip'

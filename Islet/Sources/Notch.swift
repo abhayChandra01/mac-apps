@@ -63,9 +63,16 @@ final class NotchView: NSView, NSDraggingSource {
         body.shadowOffset = CGSize(width: 0, height: 6)
         stage.addSublayer(body)
         stage.addSublayer(clip)
+        #if NOPROMISE
+        registerForDraggedTypes([.fileURL])
+        #else
         registerForDraggedTypes([.fileURL, .URL, .string, .png, .tiff] + NSFilePromiseReceiver.readableDraggedTypes.map { .init($0) })
+        #endif
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self))
 
+        #if !NOMONITOR
+        watchDrags()
+        #endif
         NowPlaying.shared.onChange = { [weak self] track, art in self?.playingChanged(track, art) }
         Shelf.shared.onChange = { [weak self] in self?.tab?.reload(); self?.refreshChrome(); self?.updateWings() }
         Focus.shared.onChange = { [weak self] in self?.tab?.reload(); self?.updateWings() }
@@ -196,6 +203,9 @@ final class NotchView: NSView, NSDraggingSource {
         dropContent()
         updateWings(force: true)
         layoutWindow()
+        #if RELIEF
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { malloc_zone_pressure_relief(nil, 0) }
+        #endif
     }
 
     private func dropContent() {
@@ -206,6 +216,9 @@ final class NotchView: NSView, NSDraggingSource {
     }
 
     func haptic() {
+        #if NOHAPTIC
+        return
+        #endif
         if !Prefs.noHaptics { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
     }
 
@@ -403,7 +416,7 @@ final class NotchView: NSView, NSDraggingSource {
 
     /// A short line under the notch: new track, timer finished.
     func peek(_ s: String, icon: StaticString, tint: CGColor, seconds: Double) {
-        guard state != .open, !hovering else { return }
+        guard state != .open, !hovering, !hinting || icon.utf8Start == Icon.shelf.utf8Start else { return }
         peekWork?.cancel()
         peekLayer?.removeFromSuperlayer()
         state = .peek
@@ -568,10 +581,36 @@ final class NotchView: NSView, NSDraggingSource {
 
     // MARK: dragging in
 
+    /// A file drag that starts anywhere makes the notch reach down with a drop target, so nobody has to
+    /// aim at the screen edge (where macOS opens Mission Control). Costs nothing until a mouse button drags.
+    private var dragCount = NSPasteboard(name: .drag).changeCount, dragCheck = 0.0, hinting = false
+    private var monitor: Any?
+
+    private func watchDrags() {
+        monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp]) { [weak self] e in
+            guard let self else { return }
+            if e.type == .leftMouseUp { self.endHint(); return }
+            guard !self.hinting, self.state == .closed, e.timestamp - self.dragCheck > 0.06 else { return }
+            self.dragCheck = e.timestamp
+            let pb = NSPasteboard(name: .drag)
+            guard pb.changeCount != self.dragCount else { return }
+            self.dragCount = pb.changeCount
+            guard let t = pb.types, t.contains(.fileURL) || t.contains(where: { NSFilePromiseReceiver.readableDraggedTypes.contains($0.rawValue) }) else { return }
+            self.hinting = true
+            self.peek("Drop here to hold it", icon: Icon.shelf, tint: Palette.blue, seconds: 60)
+        }
+    }
+
+    private func endHint() {
+        guard hinting else { return }
+        hinting = false
+        if state == .peek { peekWork?.perform() }
+    }
+
     override func draggingEntered(_ i: NSDraggingInfo) -> NSDragOperation {
         guard (i.draggingSource as? NotchView) !== self else { return [] }
         closeWork?.cancel(); closeWork = nil
-        dropping = true
+        dropping = true; hinting = false
         open(1)
         (tab as? ShelfTab)?.setDropping(true)
         haptic()
