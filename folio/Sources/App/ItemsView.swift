@@ -177,7 +177,7 @@ final class ItemsView: Box, NSDraggingSource, NSTextFieldDelegate {
         if c.frame != r { c.frame = r }
         let bytes = sizeOf(e)
         let share = Prefs.folderSizes && largest > 0 && look == .list ? CGFloat(Double(bytes ?? 0) / Double(largest)) : 0
-        let shown = share > 0.01 ? share : 0
+        let shown = share > 0.03 ? share : 0
         c.configure(e, look: look, iconSide: iconSide, location: showLocation ? Format.short(e.parent) : nil,
                     measured: e.isFolder ? bytes : nil, share: shown, state: state(i))
     }
@@ -430,12 +430,14 @@ final class ItemsView: Box, NSDraggingSource, NSTextFieldDelegate {
 
     private func startDrag(_ e: NSEvent) {
         var items: [NSDraggingItem] = []
+        let mouse = convert(e.locationInWindow, from: nil), card = look != .grid
         for i in selection {
             let entry = entries[i]
             let item = NSDraggingItem(pasteboardWriter: entry.url as NSURL)
             if let c = cells[entry.path] {
-                let (img, r) = c.dragImage()
-                item.setDraggingFrame(r.offsetBy(dx: c.frame.minX, dy: c.frame.minY), contents: img)
+                let (img, r) = c.dragImage(card: card)
+                // A card hangs just below the pointer, clear of the row being aimed at.
+                item.setDraggingFrame(card ? CGRect(origin: CGPoint(x: mouse.x + 2, y: mouse.y + 4), size: r.size) : r.offsetBy(dx: c.frame.minX, dy: c.frame.minY), contents: img)
             } else {
                 item.setDraggingFrame(rect(i), contents: nil)
             }

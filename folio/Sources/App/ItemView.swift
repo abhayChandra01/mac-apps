@@ -247,7 +247,7 @@ final class ItemView: Box {
             if !s.joinsBelow { m.formUnion([.layerMinXMaxYCorner, .layerMaxXMaxYCorner]) }
             bg.maskedCorners = m
         }
-        bg.backgroundColor = s.dropTarget ? T.select : s.selected ? (s.active ? T.select : T.selectIdle) : s.opened ? T.selectIdle : s.hover ? T.hover : nil
+        bg.backgroundColor = s.dropTarget ? T.accent.withAlphaComponent(T.dark ? 0.5 : 0.3).cgColor : s.selected ? (s.active ? T.select : T.selectIdle) : s.opened ? T.selectIdle : s.hover ? T.hover : nil
         bar.backgroundColor = T.accent.withAlphaComponent(T.dark ? 0.55 : 0.4).cgColor
         let o: Float = s.cut ? 0.4 : entry?.isHidden == true ? 0.7 : 1
         icon.opacity = o
@@ -268,11 +268,20 @@ final class ItemView: Box {
     var iconFrame: CGRect { icon.frame }
     var iconImage: CGImage? { icon.contents.map { $0 as! CGImage } }
 
-    func dragImage() -> (NSImage, CGRect) {
-        let side = iconFrame, label = name.frame
-        let r = side.union(label)
+    /// What follows the mouse. Rows become a small card, so the name stays readable over other rows.
+    func dragImage(card: Bool) -> (NSImage, CGRect) {
+        let body = iconFrame.union(name.frame).insetBy(dx: card ? -9 : 0, dy: card ? -5 : 0)
+        let r = card ? body.insetBy(dx: -12, dy: -12) : body
         let img = NSImage(size: r.size, flipped: true) { [icon, name] _ in
             guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
+            if card {
+                ctx.saveGState()
+                ctx.setShadow(offset: CGSize(width: 0, height: -3), blur: 9, color: CGColor(gray: 0, alpha: 0.28))
+                ctx.setFillColor(T.raised)
+                ctx.addPath(CGPath(roundedRect: body.offsetBy(dx: -r.minX, dy: -r.minY), cornerWidth: 9, cornerHeight: 9, transform: nil))
+                ctx.fillPath()
+                ctx.restoreGState()
+            }
             for l in [icon, name] as [CALayer] {
                 guard let c = l.contents else { continue }
                 let f = l.frame.offsetBy(dx: -r.minX, dy: -r.minY)

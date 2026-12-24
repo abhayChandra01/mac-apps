@@ -65,7 +65,7 @@ import AppKit
     func transfer(_ mode: FileJob.Mode, _ paths: [String], to dir: String, done: @escaping ([String]) -> Void) {
         guard !paths.isEmpty else { return }
         let job = FileJob(mode, paths, to: dir)
-        let count = Format.count(paths.count, "item"), place = PathBar.title(dir), host = root
+        let count = paths.count == 1 ? Paths.name(paths[0]) : Format.count(paths.count, "item"), place = PathBar.title(dir), host = root
         var pill: ProgressPill?
         var finished = false, asking = false
         busy += 1
