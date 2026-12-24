@@ -1,5 +1,4 @@
 import AppKit
-import Quartz
 
 struct PaneState: Codable {
     var path: String
@@ -12,7 +11,7 @@ struct PaneState: Codable {
 }
 
 /// One folder on screen: path, files and status. A split tab shows two of these.
-final class PaneView: Card, ItemsHost, NSMenuItemValidation, QLPreviewPanelDataSource, QLPreviewPanelDelegate {
+final class PaneView: Card, ItemsHost, NSMenuItemValidation {
     weak var root: RootView?
     private(set) var state = PaneState(path: NSHomeDirectory())
     private let backButton = SoftButton("chevron.left", tip: "Back"), forwardButton = SoftButton("chevron.right", tip: "Forward")
@@ -205,7 +204,6 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation, QLPreviewPanelDataS
                 guard let self, self.token == t else { return }
                 self.items.folder = path
                 self.failure = problem
-                if self.all.count > 5000 && list.count < self.all.count / 2 { Memory.release() }
                 self.all = list
                 if isNew { self.items.deselect(); self.scroll.contentView.scroll(to: .zero) }
                 if self.searching { return }
@@ -213,6 +211,7 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation, QLPreviewPanelDataS
                 if !select.isEmpty { self.items.select(names: Set(select), reveal: scrollTo == nil) }
                 if let y = scrollTo, y > 0 { self.items.scroll(NSPoint(x: 0, y: y)); self.items.tile() }
                 self.measureFolders()
+                Memory.tidy()
             }
         }
     }
@@ -375,6 +374,7 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation, QLPreviewPanelDataS
         for v in [search, closeSearch, chips] as [NSView] { v.isHidden = true }
         pathBar.isHidden = false
         hits = []
+        root?.sidebar.mark(state.path)
         if reload { load(change: .live); window?.makeFirstResponder(items) }
     }
 
@@ -387,7 +387,7 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation, QLPreviewPanelDataS
         // This folder answers at once; deeper folders stream in behind it.
         let order = state.order
         func ranked(_ list: [Entry]) -> [Entry] {
-            if recent { return list.filter { !$0.isFolder }.sorted { $0.modified > $1.modified } }
+            if recent { return Array(list.filter { !$0.isFolder && $0.size > 0 }.sorted { $0.modified > $1.modified }.prefix(300)) }
             guard !q.terms.isEmpty, order == SortOrder() else { return Sorter.sort(list, by: order) }
             var scored: [(entry: Entry, score: Int)] = list.map { ($0, q.score($0) ?? 0) }
             scored.sort { $0.score != $1.score ? $0.score > $1.score : Sorter.natural($0.entry.name, $1.entry.name) < 0 }
@@ -395,10 +395,11 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation, QLPreviewPanelDataS
         }
         hits = everywhere ? [] : ranked(all.filter { q.score($0) != nil })
         if q.isEmpty { present(.none); return }
-        let s = Searcher(root: everywhere ? "/" : state.path)
+        let s = Searcher(root: everywhere ? "/" : state.path, limit: recent ? 60_000 : 5000)
+        if recent { s.skip = ["node_modules", "Library", "DerivedData"] }
         searcher = s
         present(.none)
-        let own = everywhere ? Set<String>() : Set(hits.map(\.path)), hidden = Prefs.hidden
+        let own = everywhere || recent ? Set<String>() : Set(hits.map(\.path)), hidden = Prefs.hidden
         let lock = NSLock()
         var found: [Entry] = [], scheduled = false
         func flush() {
@@ -407,7 +408,7 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation, QLPreviewPanelDataS
             scheduled = false
             lock.unlock()
             guard self.searcher === s else { return }
-            hits = ranked(hits.filter { own.contains($0.path) } + now)
+            hits = ranked((everywhere || recent ? [] : hits.filter { own.contains($0.path) }) + now)
             present(.none)
         }
         DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.12) {
@@ -464,6 +465,7 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation, QLPreviewPanelDataS
         if state.path != NSHomeDirectory() { navigate(NSHomeDirectory()) }
         recent = true
         search("date:week")
+        root?.sidebar.mark(Places.recent)
     }
 
     private func focusFiles(selectFirst: Bool) {
@@ -511,7 +513,7 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation, QLPreviewPanelDataS
     func selectionChanged() {
         updateFooter()
         root?.selectionChanged(self)
-        if QLPreviewPanel.sharedPreviewPanelExists(), QLPreviewPanel.shared().isVisible, QLPreviewPanel.shared().dataSource === self { QLPreviewPanel.shared().reloadData() }
+        refreshPreview()
     }
     func itemsFocused(_ v: ItemsView) { root?.focus(self) }
     func itemsSpring(_ v: ItemsView, _ e: Entry) { navigate(e.path) }
@@ -851,24 +853,41 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation, QLPreviewPanelDataS
 
     // MARK: Quick Look
 
+    /// Quick Look's framework costs several megabytes, so it loads on first use instead of at launch.
+    /// That means talking to its panel by selector rather than by type.
+    private static var previewPanel: NSPanel? {
+        _ = Bundle(path: "/System/Library/Frameworks/Quartz.framework/Frameworks/QuickLookUI.framework")?.load()
+        guard let c = NSClassFromString("QLPreviewPanel") as? NSObject.Type else { return nil }
+        return c.perform(NSSelectorFromString("sharedPreviewPanel"))?.takeUnretainedValue() as? NSPanel
+    }
+    private static var previewing: NSPanel?
+
     @objc func quickLook(_ s: Any?) {
-        guard let p = QLPreviewPanel.shared() else { return }
-        if p.isVisible { p.orderOut(nil) } else if !current.isEmpty { p.makeKeyAndOrderFront(nil) }
+        if let p = PaneView.previewing, p.isVisible { p.orderOut(nil); return }
+        guard !current.isEmpty, let p = PaneView.previewPanel else { return }
+        PaneView.previewing = p
+        p.makeKeyAndOrderFront(nil)
     }
-    override func acceptsPreviewPanelControl(_ p: QLPreviewPanel!) -> Bool { true }
-    override func beginPreviewPanelControl(_ p: QLPreviewPanel!) { MainActor.assumeIsolated { p.dataSource = self; p.delegate = self } }
-    override func endPreviewPanelControl(_ p: QLPreviewPanel!) {}
-    func numberOfPreviewItems(in p: QLPreviewPanel!) -> Int { current.count }
-    func previewPanel(_ p: QLPreviewPanel!, previewItemAt i: Int) -> QLPreviewItem! {
+    private func refreshPreview() {
+        guard let p = PaneView.previewing, p.isVisible, p.value(forKey: "dataSource") as AnyObject? === self else { return }
+        p.perform(NSSelectorFromString("reloadData"))
+    }
+    @objc(acceptsPreviewPanelControl:) func acceptsPreview(_ p: NSPanel) -> Bool { true }
+    @objc(beginPreviewPanelControl:) func beginPreview(_ p: NSPanel) { p.setValue(self, forKey: "dataSource"); p.setValue(self, forKey: "delegate") }
+    @objc(endPreviewPanelControl:) func endPreview(_ p: NSPanel) {}
+    @objc(numberOfPreviewItemsInPreviewPanel:) func previewCount(_ p: NSPanel) -> Int { current.count }
+    @objc(previewPanel:previewItemAtIndex:) func previewItem(_ p: NSPanel, _ i: Int) -> Any? {
         let c = current
-        return i < c.count ? c[i].url as NSURL : nil
+        return i >= 0 && i < c.count ? c[i].url as NSURL : nil
     }
-    func previewPanel(_ p: QLPreviewPanel!, handle e: NSEvent!) -> Bool {
-        if e.type == .keyDown { items.keyDown(with: e); return true }
-        return false
+    @objc(previewPanel:handleEvent:) func previewEvent(_ p: NSPanel, _ e: NSEvent) -> Bool {
+        guard e.type == .keyDown else { return false }
+        items.keyDown(with: e)
+        return true
     }
-    func previewPanel(_ p: QLPreviewPanel!, sourceFrameOnScreenFor item: QLPreviewItem!) -> NSRect {
-        guard let path = item.previewItemURL?.path, let e = current.first(where: { $0.path == path }), let c = items.cell(for: e), let w = window else { return .zero }
+    /// The preview grows out of the file's icon and shrinks back into it.
+    @objc(previewPanel:sourceFrameOnScreenForPreviewItem:) func previewOrigin(_ p: NSPanel, _ item: Any) -> NSRect {
+        guard let path = (item as? NSURL)?.path, let e = current.first(where: { $0.path == path }), let c = items.cell(for: e), let w = window else { return .zero }
         return w.convertToScreen(c.convert(c.iconFrame, to: nil))
     }
 }

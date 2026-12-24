@@ -12,12 +12,12 @@ test)
   swiftc "${FLAGS[@]}" Sources/Core/*.swift Tests/main.swift -o build/tests
   shift; exec build/tests "$@" ;;
 driver)
-  swiftc "${FLAGS[@]}" -D DRIVER Sources/Core/*.swift Sources/App/*.swift Tools/Driver.swift -framework Quartz -o build/Folio-driver ;;
+  swiftc "${FLAGS[@]}" -D DRIVER Sources/Core/*.swift Sources/App/*.swift Tools/Driver.swift -o build/Folio-driver ;;
 app)
   APP=build/Folio.app
   rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
   for arch in arm64 x86_64; do
-    swiftc "${FLAGS[@]}" -target $arch-apple-macos14.0 Sources/Core/*.swift Sources/App/*.swift -framework Quartz -Xlinker -dead_strip -o build/Folio-$arch
+    swiftc "${FLAGS[@]}" -target $arch-apple-macos14.0 Sources/Core/*.swift Sources/App/*.swift -Xlinker -dead_strip -o build/Folio-$arch
   done
   lipo -create build/Folio-arm64 build/Folio-x86_64 -output "$APP/Contents/MacOS/Folio"
   strip -x "$APP/Contents/MacOS/Folio"

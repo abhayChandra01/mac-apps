@@ -125,6 +125,8 @@ final class Searcher {
     private var found = 0
     let limit: Int
     private(set) var scanned = 0
+    /// Folder names not worth walking into.
+    var skip: Set<String> = []
 
     init(root: String, limit: Int = 5000) { stack = [root]; self.limit = limit }
 
@@ -148,7 +150,7 @@ final class Searcher {
                     let e = Scan.entry(raw, parent: dir)
                     if e.isHidden && !hidden { return true }
                     if query.score(e) != nil { hits.append(e) }
-                    if e.isFolder && !e.isLink && e.path != "/System/Volumes" && e.path != "/Volumes" { next.append(e.path) }
+                    if e.isFolder && !e.isLink && !skip.contains(e.name) && e.path != "/System/Volumes" && e.path != "/Volumes" { next.append(e.path) }
                     return true
                 }
                 lock.lock()

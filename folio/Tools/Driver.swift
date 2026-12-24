@@ -1,6 +1,5 @@
 #if DRIVER
 import AppKit
-import Quartz
 
 /// CI only: walks through the app, saves screenshots and prints memory and timing.
 @MainActor enum Driver {
@@ -75,7 +74,7 @@ import Quartz
         NSApp.appearance = NSAppearance(named: .aqua)
         await wait(1)
         print("idle memory \(memory())")
-        if ProcessInfo.processInfo.environment["FOLIO_HOLD"] != nil { pane.navigate(docs); await wait(9); return }
+        if ProcessInfo.processInfo.environment["FOLIO_HOLD"] != nil { pane.navigate(docs); await wait(1); print("hold \(memory())"); await wait(ProcessInfo.processInfo.environment["FOLIO_HOLD"] == "long" ? 12 : 0.5); print("hold end \(memory())"); return }
         pane.navigate(docs)
         await shot("01-list")
         pick("Brand Guide.pdf", "Budget 2026.xlsx", "Contract.docx")
@@ -192,6 +191,11 @@ import Quartz
         pane.findDuplicates(nil); await shot("22-duplicates", delay: 1.8)
         check(pane.current.count >= 1 && !pane.current.contains { $0.name == "Dunes.jpg" }, "duplicates preselects the copies")
 
+        pane.navigate(home + "/Pictures"); await wait(0.8); pick("Fjord.jpg"); pane.quickLook(nil); await wait(1.5)
+        check(NSApp.windows.contains { $0.className.contains("QLPreviewPanel") && $0.isVisible }, "Quick Look opens")
+        await full("23-quicklook")
+        pane.quickLook(nil); await wait(0.6)
+
         NSApp.appearance = NSAppearance(named: .darkAqua); await wait(0.5)
         pane.navigate(docs); await wait(0.6); pick("Budget 2026.xlsx"); await shot("17-dark-list")
         pane.navigate(home + "/Pictures"); pane.setLook(.grid); await shot("18-dark-grid", delay: 2)
@@ -214,7 +218,7 @@ import Quartz
             worst = max(worst, ms); total += ms
         }
         print(String(format: "scroll step: average %.2f ms, worst %.2f ms, %@", total / 300, worst, memory()))
-        pane.navigate(docs); await wait(1.5)
+        pane.navigate(docs); await wait(2.5)
         print("after leaving big folder \(memory())")
         w.window!.close(); await wait(1.5)
         print("window closed \(memory())")

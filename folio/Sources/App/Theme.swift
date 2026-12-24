@@ -164,28 +164,68 @@ final class TextLayer: Quiet {
 
 // MARK: Symbols
 
+/// Tinted system symbols. Drawing one makes macOS load its vector engine, so the shapes are saved
+/// after the first launch and later launches read small bitmaps instead.
 @MainActor enum Sym {
+    private struct Mask: Codable { var w: Int, h: Int, alpha: Data }
     private static var cache: [String: CGImage] = [:]
+    private static var masks: [String: Mask] = {
+        guard let d = try? Data(contentsOf: file) else { return [:] }
+        return (try? PropertyListDecoder().decode([String: Mask].self, from: d)) ?? [:]
+    }()
+    private static var saving = false
+    /// Symbols can change with macOS, so each system version keeps its own file.
+    private static let file: URL = {
+        let v = ProcessInfo.processInfo.operatingSystemVersion
+        return URL(fileURLWithPath: NSHomeDirectory() + "/Library/Caches/com.abhaychandra.folio/symbols-\(v.majorVersion).\(v.minorVersion).\(v.patchVersion).plist")
+    }()
+
     static func image(_ name: String, _ size: CGFloat, _ weight: NSFont.Weight = .medium, _ color: CGColor, scale: CGFloat = 2) -> CGImage? {
-        let key = "\(name)|\(size)|\(weight.rawValue)|\(color.components ?? [])|\(scale)"
+        let shape = "\(name)|\(size)|\(weight.rawValue)|\(scale)"
+        let key = "\(shape)|\(color.components ?? [])"
         if let c = cache[key] { return c }
+        guard let m = masks[shape] ?? draw(name, size, weight, scale, shape),
+              let ctx = CGContext(data: nil, width: m.w, height: m.h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
+              let provider = CGDataProvider(data: m.alpha as CFData),
+              let mask = CGImage(maskWidth: m.w, height: m.h, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: m.w, provider: provider, decode: [1, 0], shouldInterpolate: false)
+        else { return nil }
+        ctx.setFillColor(color)
+        ctx.draw(mask, in: CGRect(x: 0, y: 0, width: m.w, height: m.h))
+        let out = ctx.makeImage()
+        if cache.count > 200 { cache.removeAll() }
+        cache[key] = out
+        return out
+    }
+
+    private static func draw(_ name: String, _ size: CGFloat, _ weight: NSFont.Weight, _ scale: CGFloat, _ shape: String) -> Mask? {
         guard let base = NSImage(systemSymbolName: name, accessibilityDescription: nil),
               let img = base.withSymbolConfiguration(.init(pointSize: size, weight: weight)) else { return nil }
         let w = Int(ceil(img.size.width * scale)), h = Int(ceil(img.size.height * scale))
-        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
-        let r = CGRect(x: 0, y: 0, width: w, height: h)
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
-        img.draw(in: r)
-        NSGraphicsContext.restoreGraphicsState()
-        ctx.setBlendMode(.sourceIn)
-        ctx.setFillColor(color)
-        ctx.fill(r)
-        let out = ctx.makeImage()
-        if cache.count > 300 { cache.removeAll() }
-        cache[key] = out
-        return out
+        var alpha = Data(count: w * h)
+        let ok = alpha.withUnsafeMutableBytes { p -> Bool in
+            guard let ctx = CGContext(data: p.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(),
+                                      bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue) else { return false }
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+            img.draw(in: CGRect(x: 0, y: 0, width: w, height: h))
+            NSGraphicsContext.restoreGraphicsState()
+            return true
+        }
+        guard ok else { return nil }
+        let m = Mask(w: w, h: h, alpha: alpha)
+        masks[shape] = m
+        if !saving {
+            saving = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                saving = false
+                try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                let e = PropertyListEncoder()
+                e.outputFormat = .binary
+                try? e.encode(masks).write(to: file, options: .atomic)
+            }
+        }
+        return m
     }
     static func clear() { cache.removeAll() }
 }

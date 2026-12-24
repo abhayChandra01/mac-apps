@@ -177,8 +177,9 @@ final class ItemsView: Box, NSDraggingSource, NSTextFieldDelegate {
         if c.frame != r { c.frame = r }
         let bytes = sizeOf(e)
         let share = Prefs.folderSizes && largest > 0 && look == .list ? CGFloat(Double(bytes ?? 0) / Double(largest)) : 0
+        let shown = share > 0.01 ? share : 0
         c.configure(e, look: look, iconSide: iconSide, location: showLocation ? Format.short(e.parent) : nil,
-                    measured: e.isFolder ? bytes : nil, share: share, state: state(i))
+                    measured: e.isFolder ? bytes : nil, share: shown, state: state(i))
     }
 
     private func state(_ i: Int) -> RowState {

@@ -40,9 +40,9 @@ jobs:
           (CFFIXED_USER_HOME=$HOME_DEMO FOLIO_OUT=/tmp/out ./build/Folio-driver 2>&1 | tee /tmp/out/driver.log) & D=$!
           for i in $(seq 110); do sleep 1; kill -0 $D 2>/dev/null || break; done
           if kill -0 $D 2>/dev/null; then echo TIMEOUT; sample Folio-driver 1 -file /tmp/out/sample.txt; screencapture -x /tmp/out/zz-stuck.png; pkill Folio-driver; fi
-          (MallocStackLogging=lite CFFIXED_USER_HOME=$HOME_DEMO FOLIO_HOLD=1 ./build/Folio-driver >/dev/null 2>&1 &) ; sleep 6; P=$(pgrep Folio-driver)
+          for v in "A=1" "FOLIO_NOBAR=1"; do echo "variant $v"; env $v CFFIXED_USER_HOME=$HOME_DEMO FOLIO_HOLD=1 ./build/Folio-driver 2>&1 | grep -E 'hold|idle'; done | tee /tmp/out/variants.txt
+          (CFFIXED_USER_HOME=$HOME_DEMO FOLIO_HOLD=long ./build/Folio-driver >/dev/null 2>&1 &) ; sleep 6; P=$(pgrep Folio-driver)
           footprint $P > /tmp/out/footprint.txt; vmmap --summary $P > /tmp/out/vmmap.txt 2>&1; heap -sortBySize $P 2>&1 | head -90 > /tmp/out/heap.txt
-          malloc_history $P -callTree -consolidateAllBySymbol 2>&1 | head -150 | cut -c1-200 > /tmp/out/calls.txt || true
           ls ~/Library/Logs/DiagnosticReports/ | grep -i folio && cat ~/Library/Logs/DiagnosticReports/Folio* | head -c 6000 || true
       - name: Release build
         if: contains(github.event.head_commit.message, '[release]')

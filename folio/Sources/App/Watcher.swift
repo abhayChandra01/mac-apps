@@ -32,8 +32,15 @@ final class Watcher {
     deinit { if let s = stream { FSEventStreamStop(s); FSEventStreamInvalidate(s); FSEventStreamRelease(s) } }
 }
 
-enum Memory {
+@MainActor enum Memory {
     /// Hands freed memory back to macOS instead of keeping it for later.
+    private static var pending = false
+    /// Runs shortly after things settle, at most once a second.
+    static func tidy() {
+        guard !pending else { return }
+        pending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { pending = false; _ = malloc_zone_pressure_relief(nil, 0) }
+    }
     static func release() { DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { _ = malloc_zone_pressure_relief(nil, 0) } }
 }
 

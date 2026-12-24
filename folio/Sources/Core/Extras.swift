@@ -31,7 +31,8 @@ enum Duplicates {
             }
         }
         // Biggest savings first. The oldest file leads each group, as the likely original.
-        return groups.map { $0.sorted { ($0.created, $0.path) < ($1.created, $1.path) } }
+        func looksCopied(_ e: Entry) -> Int { Paths.split(e.name, isDir: false).stem.range(of: #"( copy( \d+)?| \(\d+\)| \d)$"#, options: .regularExpression) == nil ? 0 : 1 }
+        return groups.map { $0.sorted { ($0.created, looksCopied($0), $0.path) < ($1.created, looksCopied($1), $1.path) } }
             .sorted { $0[0].size * Int64($0.count - 1) > $1[0].size * Int64($1.count - 1) }
     }
 
