@@ -138,9 +138,9 @@ final class Inspector: Card {
         super.layout()
         fitPicture(rounded: rounded)
         let w = bounds.width - 32
-        name.frame = CGRect(x: 16, y: 172, width: w, height: 36)
-        kind.frame = CGRect(x: 16, y: 208, width: w, height: 16)
-        var y: CGFloat = 242
+        name.frame = CGRect(x: 16, y: 168, width: w, height: 34)
+        kind.frame = CGRect(x: 16, y: 202, width: w, height: 16)
+        var y: CGFloat = 238
         for r in rows where !r.0.text.isEmpty {
             r.0.frame = CGRect(x: 16, y: y, width: 74, height: 16)
             r.1.frame = CGRect(x: 92, y: y, width: bounds.width - 106, height: 16)

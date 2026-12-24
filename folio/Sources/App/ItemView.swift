@@ -8,11 +8,11 @@ struct Columns {
     @MainActor static var widths: [SortKey: CGFloat] = [.modified: 128, .size: 82, .kind: 104]
     var name = CGRect.zero, date: CGRect?, size: CGRect?, kind: CGRect?
 
-    @MainActor init(width: CGFloat, nameOnly: Bool = false) {
+    @MainActor init(width: CGFloat, nameOnly: Bool = false, location: Bool = false) {
         let left: CGFloat = 38, right = width - 16
         var x = right
         func take(_ k: SortKey, _ minimum: CGFloat) -> CGRect? {
-            guard !nameOnly, width > minimum, let w = Columns.widths[k] else { return nil }
+            guard !nameOnly, width > minimum, let w = k == .kind && location ? max(190, width * 0.26) : Columns.widths[k] else { return nil }
             x -= w
             return CGRect(x: x, y: 0, width: w - 14, height: 0)
         }
@@ -180,7 +180,7 @@ final class ItemView: Box {
             bar.isHidden = true
             chevron.contents = nil
         } else {
-            let c = Columns(width: bounds.width, nameOnly: look == .columns)
+            let c = Columns(width: bounds.width, nameOnly: look == .columns, location: where_ != nil)
             let mid = bounds.height / 2
             let dotsWidth = tags.isEmpty ? 0 : CGFloat(tags.count) * 5 + 9
             var nameWidth = c.name.width - dotsWidth
@@ -188,7 +188,7 @@ final class ItemView: Box {
             name.set(e.name, Txt.body, dim, width: nameWidth, scale: scale)
             name.place(c.name.minX, mid - name.bounds.height / 2)
             put(date, c.date, Format.date(e.modified), mid)
-            put(kind, c.kind, where_ ?? (e.isFolder ? "Folder" : e.kind == .other && !e.ext.isEmpty ? e.ext.uppercased() : e.kind.title), mid)
+            put(kind, c.kind, where_ ?? (e.isFolder ? "Folder" : e.kind == .other && !e.ext.isEmpty ? e.ext.uppercased() : e.kind.title), mid, where_ == nil ? .end : .start)
             let bytes = e.isFolder ? measured : e.size
             put(size, c.size, bytes.map(Format.bytes) ?? (e.isFolder ? "–" : ""), share > 0 ? mid - 2 : mid)
             if let r = c.size, share > 0 {
@@ -205,9 +205,9 @@ final class ItemView: Box {
         paint()
     }
 
-    private func put(_ t: TextLayer, _ r: CGRect?, _ s: String, _ mid: CGFloat) {
+    private func put(_ t: TextLayer, _ r: CGRect?, _ s: String, _ mid: CGFloat, _ cut: CTLineTruncationType = .end) {
         guard let r else { t.clear(); return }
-        t.set(s, Txt.small, T.second, width: r.width, scale: scale, truncate: .end)
+        t.set(s, Txt.small, T.second, width: r.width, scale: scale, truncate: cut)
         t.place(r.minX, mid - t.bounds.height / 2)
     }
 

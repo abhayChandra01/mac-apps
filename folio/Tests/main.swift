@@ -1,4 +1,5 @@
 import CoreGraphics
+import ImageIO
 import Foundation
 
 // A plain executable, so the tests need nothing but the compiler. Works in a scratch folder.
@@ -171,6 +172,25 @@ do {
     check(Query.match("inv", "Invoice")! > Query.match("inv", "old-invoice")! && Query.match("inv", "old-invoice")! > Query.match("nvo", "invoice")!, "ranking")
     check(Query.fuzzy("dwn", "Downloads") != nil && Query.fuzzy("xyz", "Downloads") == nil, "fuzzy")
     check(Query.bytes("1.5gb") == 1_500_000_000 && Query.bytes("x") == nil && Query("> <").terms.count == 2, "sizes")
+}
+
+// MARK: Duplicates and pictures
+do {
+    let d = dir("dup"), long = String(repeating: "abcdefgh", count: 20_000)
+    file("dup/a.txt", long); file("dup/x/b.txt", long); file("dup/c.txt", long.dropLast() + "!"); file("dup/s1", "same"); file("dup/s2", "same"); file("dup/s3", "diff"); file("dup/e1", ""); file("dup/e2", "")
+    link(d + "/a.txt", d + "/hard.txt")
+    let g = Duplicates.find(in: d).map { Set($0.map(\.name)) }
+    check(g.count == 2 && g[0].count == 2 && g[0].contains("b.txt") && !g[0].contains("c.txt") && g[1] == ["s1", "s2"], "duplicates \(g)")
+    let c = CGContext(data: nil, width: 40, height: 20, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+    c.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)); c.fill(CGRect(x: 0, y: 0, width: 20, height: 20))
+    let p = root + "/pic.jpg", dst = CGImageDestinationCreateWithURL(URL(fileURLWithPath: p) as CFURL, "public.jpeg" as CFString, 1, nil)!
+    CGImageDestinationAddImage(dst, c.makeImage()!, nil); CGImageDestinationFinalize(dst)
+    func image(_ p: String) -> CGImage? { CGImageSourceCreateWithURL(URL(fileURLWithPath: p) as CFURL, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) } }
+    let png = try Pictures.run(.png, p), half = try Pictures.run(.half, p), turned = try Pictures.run(.rotate, p), again = try Pictures.run(.jpeg, p)
+    check(Paths.name(png) == "pic.png" && image(png)?.width == 40 && image(half)?.width == 20 && image(turned)?.height == 40 && Paths.name(again) == "pic 2.jpg", "picture jobs")
+    let pdf = try Pictures.combine([p, half]), both = try Pictures.combine([pdf, p])
+    check(CGPDFDocument(URL(fileURLWithPath: pdf) as CFURL)?.numberOfPages == 2 && CGPDFDocument(URL(fileURLWithPath: both) as CFURL)?.numberOfPages == 3, "combine")
+    check((try? Pictures.run(.png, root + "/dup/s1")) == nil && clean(root), "not a picture")
 }
 
 // MARK: Treemap

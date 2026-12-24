@@ -170,7 +170,7 @@ final class HeaderView: Box {
     required init?(coder: NSCoder) { fatalError() }
     override func applyTheme() { needsLayout = true }
     private func rects() -> [(SortKey, CGRect)] {
-        let c = Columns(width: bounds.width)
+        let c = Columns(width: bounds.width, location: locationTitle)
         return [(.name, c.name), (.modified, c.date), (.size, c.size), (.kind, c.kind)].compactMap { k, r in r.map { (k, $0) } }
     }
     override func layout() {

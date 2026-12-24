@@ -33,6 +33,37 @@ import Quartz
     static func pick(_ names: String...) { pane.items.select(names: Set(names)) }
     static func check(_ ok: Bool, _ what: String) { print(ok ? "ok   \(what)" : "FAIL \(what)") }
 
+    /// A point in a view as global screen coordinates measured from the top left.
+    static func screen(_ v: NSView, _ x: CGFloat, _ y: CGFloat) -> CGPoint {
+        let p = v.window!.convertPoint(toScreen: v.convert(NSPoint(x: x, y: y), to: nil))
+        return CGPoint(x: p.x, y: NSScreen.screens[0].frame.maxY - p.y)
+    }
+    static func full(_ name: String) async {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        let f = w.window!.frame, top = NSScreen.screens[0].frame.maxY - f.maxY
+        p.arguments = ["-x", "-C", "-R", "\(Int(f.minX)),\(Int(top)),\(Int(f.width)),\(Int(f.height))", "\(out)/\(name).png"]
+        try? p.run()
+        while p.isRunning { await wait(0.05) }
+    }
+    nonisolated static func post(_ t: CGEventType, _ p: CGPoint) { CGEvent(mouseEventSource: nil, mouseType: t, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap) }
+    static func mouse(_ pts: [CGPoint], drag: Bool) async {
+        let p = pts[0]
+        await background { post(.mouseMoved, p); usleep(150_000); post(.leftMouseDown, p); usleep(60_000); post(.leftMouseUp, p) }
+    }
+    static func mouse(_ a: CGPoint, _ b: CGPoint, middle: (() async -> Void)? = nil) async {
+        await background {
+            post(.mouseMoved, a); usleep(200_000); post(.leftMouseDown, a); usleep(80_000)
+            for i in 1...24 { let f = CGFloat(i) / 24; post(.leftMouseDragged, CGPoint(x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f)); usleep(16_000) }
+            usleep(250_000)
+        }
+        if let middle { await middle() }
+        await background { post(.leftMouseDragged, CGPoint(x: b.x + 1, y: b.y)); usleep(60_000); post(.leftMouseUp, b) }
+    }
+    nonisolated static func background(_ f: @escaping () -> Void) async {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in DispatchQueue.global().async { f(); c.resume() } }
+    }
+
     static func run() async {
         let home = NSHomeDirectory(), docs = home + "/Documents"
         setvbuf(stdout, nil, _IOLBF, 0)
@@ -44,6 +75,7 @@ import Quartz
         NSApp.appearance = NSAppearance(named: .aqua)
         await wait(1)
         print("idle memory \(memory())")
+        if ProcessInfo.processInfo.environment["FOLIO_HOLD"] != nil { pane.navigate(docs); await wait(9); return }
         pane.navigate(docs)
         await shot("01-list")
         pick("Brand Guide.pdf", "Budget 2026.xlsx", "Contract.docx")
@@ -132,8 +164,36 @@ import Quartz
         await wait(0.9)
         check(pane.folder == expected, "double click opens \(expected) got \(pane.folder)")
 
+        // A real mouse, moved by the system.
+        pane.navigate(docs); pane.items.deselect(); await wait(0.8)
+        let tabsBefore = w.root.tabs.subviews.count
+        let plus = w.root.tabs.subviews.compactMap { $0 as? SoftButton }.last!
+        await mouse([screen(plus, plus.bounds.midX, plus.bounds.midY)], drag: false); await wait(0.8)
+        check(w.root.tabs.subviews.count == tabsBefore + 1, "clicking + opens a tab")
+        w.closeCurrentTab(nil); await wait(0.8)
+        func row(_ n: String) -> CGPoint { let i = pane.items.entries.firstIndex { $0.name == n }!, r = pane.items.rect(i); return screen(pane.items, r.minX + 60, r.midY) }
+        let from = row("Logo.svg"), into = row("Travel")
+        await mouse(from, into, middle: { await full("19-dragging") }); await wait(1.2)
+        check(Paths.exists(docs + "/Travel/Logo.svg") && !Paths.exists(docs + "/Logo.svg"), "dragging a file onto a folder moves it")
+        Ops.shared.undo(); await wait(0.9)
+        let crumb = w.root.sidebar
+        _ = crumb
+        w.root.openBeside(home + "/Pictures"); await wait(1)
+        w.root.focusOther(); await wait(0.3)
+        let r2 = w.root.panes[1].items
+        await mouse(row("Notes.md"), screen(r2, 120, r2.bounds.maxY - 60)); await wait(1.2)
+        check(Paths.exists(home + "/Pictures/Notes.md"), "dragging to the other pane moves it")
+        Ops.shared.undo(); await wait(0.9)
+        w.root.closeSplit(); await wait(0.5)
+        pane.items.deselect(); Prefs.folderSizes = true; pane.prefsChanged(); await shot("20-sizes", delay: 1.4); Prefs.folderSizes = false
+        pane.showRecent(nil); await shot("21-recent", delay: 1.4)
+        pane.navigate(home); await wait(0.5)
+        try? FileManager.default.copyItem(atPath: home + "/Pictures/Dunes.jpg", toPath: home + "/Downloads/Dunes (1).jpg")
+        pane.findDuplicates(nil); await shot("22-duplicates", delay: 1.8)
+        check(pane.current.count >= 1 && !pane.current.contains { $0.name == "Dunes.jpg" }, "duplicates preselects the copies")
+
         NSApp.appearance = NSAppearance(named: .darkAqua); await wait(0.5)
-        pane.navigate(docs); pick("Budget 2026.xlsx"); await shot("17-dark-list")
+        pane.navigate(docs); await wait(0.6); pick("Budget 2026.xlsx"); await shot("17-dark-list")
         pane.navigate(home + "/Pictures"); pane.setLook(.grid); await shot("18-dark-grid", delay: 2)
         pane.setLook(.list)
 

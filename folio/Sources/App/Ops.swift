@@ -50,7 +50,7 @@ import AppKit
         }
     }
     private static func past(_ t: String) -> String {
-        ["Rename": "Renamed", "Compress": "Archive created", "Extract": "Extracted", "Paste": "Pasted"][t] ?? t
+        ["Rename": "Renamed", "Compress": "Archive created", "Extract": "Extracted", "Paste": "Pasted", "Convert": "Picture saved", "Combine": "PDF saved"][t] ?? t
     }
 
     func transfer(_ mode: FileJob.Mode, _ paths: [String], to dir: String, done: @escaping ([String]) -> Void) {
@@ -58,11 +58,11 @@ import AppKit
         let job = FileJob(mode, paths, to: dir)
         let count = Format.count(paths.count, "item"), place = PathBar.title(dir), host = root
         var pill: ProgressPill?
-        var finished = false
+        var finished = false, asking = false
         busy += 1
         // Most jobs finish instantly. Only slow ones show progress.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-            if !finished { pill = host?.toasts.progress("\(mode == .copy ? "Copying" : "Moving") \(count) to \(place)") { job.cancel() } }
+            if !finished && !asking { pill = host?.toasts.progress("\(mode == .copy ? "Copying" : "Moving") \(count) to \(place)") { job.cancel() } }
         }
         job.onProgress = { p in DispatchQueue.main.async { pill?.update(p) } }
         job.resolve = { c in
@@ -70,6 +70,7 @@ import AppKit
             var answer: (ConflictChoice, Bool) = (.cancel, true)
             DispatchQueue.main.async {
                 guard let w = host?.window_ else { gate.signal(); return }
+                asking = true
                 w.show(ConflictSheet(c, many: paths.count > 1 || c.canMerge) { answer = $0; gate.signal() })
             }
             gate.wait()

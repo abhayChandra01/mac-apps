@@ -32,6 +32,11 @@ final class Watcher {
     deinit { if let s = stream { FSEventStreamStop(s); FSEventStreamInvalidate(s); FSEventStreamRelease(s) } }
 }
 
+enum Memory {
+    /// Hands freed memory back to macOS instead of keeping it for later.
+    static func release() { DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { _ = malloc_zone_pressure_relief(nil, 0) } }
+}
+
 /// Folder sizes, measured in the background two at a time and remembered until the folder changes.
 @MainActor final class Sizes {
     static let shared = Sizes()

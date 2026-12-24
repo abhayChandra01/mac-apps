@@ -330,11 +330,11 @@ final class MapView: Box {
             let ink = T.dark ? c.blended(withFraction: 0.55, of: .white) ?? c : c.blended(withFraction: 0.45, of: .black) ?? c
             if r.width > 46 && r.height > 24 {
                 t.name.set(e.name, Txt.tiny, ink.cgColor, width: r.width - 16, scale: scale)
-                t.name.place(8, 6)
+                t.name.place(9, 7)
             } else { t.name.clear() }
             if r.width > 56 && r.height > 42 {
                 t.size.set(Format.bytes(bytes(e)), Txt.small, ink.withAlphaComponent(0.7).cgColor, width: r.width - 16, scale: scale)
-                t.size.place(8, 21)
+                t.size.place(9, 23)
             } else { t.size.clear() }
             if old == nil { Motion.fade(t.layer, from: 0, to: 1, 0.25, delay: Double(min(i, 30)) * 0.008); Motion.scale(t.layer, from: 0.9) } else {
                 Motion.slide(t.layer, from: CGPoint(x: before.midX - r.midX, y: before.midY - r.midY))
@@ -348,7 +348,9 @@ final class MapView: Box {
     private func paint() {
         for (i, e) in entries.enumerated() {
             guard let t = tiles[e.path] else { continue }
-            let base: CGFloat = i == pick ? 0.55 : i == hover ? 0.38 : 0.24
+            // Bigger items are deeper in color, so the eye lands on them first.
+            let part = CGFloat(Double(bytes(e)) / Double(max(1, bytes(entries[0]))))
+            let base: CGFloat = 0.13 + 0.25 * part.squareRoot() + (i == pick ? 0.28 : i == hover ? 0.1 : 0)
             t.layer.backgroundColor = Art.kindColor(e.kind).withAlphaComponent(base).cgColor
         }
     }

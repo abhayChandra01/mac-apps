@@ -68,6 +68,7 @@ import AppKit
             add(m, "Share…", #selector(PaneView.share(_:)))
             m.addItem(.separator())
             add(m, "Move to Trash", #selector(PaneView.moveToTrash(_:)), back)
+            add(m, "Empty Trash…", #selector(PaneView.emptyTrash(_:)), back, [.command, .shift])
             add(m, "Delete Immediately…", #selector(PaneView.deleteNow(_:)), back, [.command, .option])
             m.addItem(.separator())
             add(m, "Close Tab", #selector(BrowserWindow.closeCurrentTab(_:)), "w")
@@ -86,6 +87,8 @@ import AppKit
             add(m, "Select All", #selector(NSResponder.selectAll(_:)), "a")
             m.addItem(.separator())
             add(m, "Search", #selector(PaneView.find(_:)), "f")
+            add(m, "Recent Files", #selector(PaneView.showRecent(_:)), "f", [.command, .shift])
+            add(m, "Find Duplicates", #selector(PaneView.findDuplicates(_:)))
             add(m, "Command Palette", #selector(BrowserWindow.palette(_:)), "k")
         }
         menu("View") { m in

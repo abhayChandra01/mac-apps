@@ -330,7 +330,7 @@ final class BrowserWindow: NSWindowController, NSWindowDelegate, NSMenuItemValid
         for p in Places.favorites() + Places.locations() { folder(p.path, p.title) }
         for p in Prefs.recents { folder(p) }
         // Every menu command is a palette command, so nothing needs listing twice.
-        for top in NSApp.mainMenu?.items ?? [] {
+        for top in NSApp.mainMenu?.items ?? [] where top.submenu !== NSApp.windowsMenu {
             for i in top.submenu?.items ?? [] where i.action != nil && !i.isHidden && i.submenu == nil && i.action != #selector(palette(_:)) && i.action != #selector(tabNumber(_:)) {
                 items.append(.init(title: i.title, detail: Menus.keys(i), symbol: i.image == nil ? "command" : "command") { NSApp.sendAction(i.action!, to: i.target, from: i) })
             }
@@ -395,6 +395,7 @@ final class BrowserWindow: NSWindowController, NSWindowDelegate, NSMenuItemValid
         BrowserWindow.all.removeAll { $0 === self }
         Thumbs.shared.trim()
         Art.clear()
+        Memory.release()
     }
     func windowDidBecomeKey(_ n: Notification) { everyPane { $0.updateCut() } }
     func windowDidEnterFullScreen(_ n: Notification) { root.needsLayout = true }

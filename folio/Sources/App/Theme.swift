@@ -268,6 +268,8 @@ class Box: NSView, Themed {
     override var wantsUpdateLayer: Bool { true }
     override func updateLayer() {}
     func applyTheme() { if let fill { layer?.backgroundColor = fill() } }
+    /// Shadows and colors set before the view had a window are applied again here.
+    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); if window != nil { applyTheme() } }
     var scale: CGFloat { window?.backingScaleFactor ?? 2 }
 }
 
@@ -352,7 +354,7 @@ class SoftButton: Box {
     override func layout() { super.layout(); refresh() }
     func refresh() {
         let color = !enabled ? T.third : tint?() ?? (isOn ? T.accentText : T.dark ? CGColor(gray: 1, alpha: 0.72) : CGColor(gray: 0, alpha: 0.66))
-        layer?.backgroundColor = !enabled ? idleFill?() : pressing ? T.press : isOn ? T.select : hovering ? T.hover : idleFill?()
+        layer?.backgroundColor = !enabled ? (idleFill == nil ? nil : T.field) : pressing ? T.press : isOn ? T.select : hovering ? T.hover : idleFill?()
         var x: CGFloat = 0
         var iw: CGFloat = 0
         if let symbol, let img = Sym.image(symbol, symbolSize, .medium, color, scale: scale) {
@@ -464,7 +466,7 @@ final class Segments: Box {
         }
     }
     required init?(coder: NSCoder) { fatalError() }
-    override func applyTheme() { super.applyTheme(); pill.backgroundColor = T.raised }
+    override func applyTheme() { super.applyTheme(); pill.backgroundColor = T.dark ? CGColor(gray: 1, alpha: 0.16) : T.raised }
     override func layout() {
         super.layout()
         let w = (bounds.width - 4) / CGFloat(max(1, buttons.count))

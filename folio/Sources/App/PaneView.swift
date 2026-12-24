@@ -17,7 +17,7 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation, QLPreviewPanelDataS
     private(set) var state = PaneState(path: NSHomeDirectory())
     private let backButton = SoftButton("chevron.left", tip: "Back"), forwardButton = SoftButton("chevron.right", tip: "Forward")
     private let pathBar = PathBar()
-    private let looks = Segments(symbols: [("list.bullet", "List"), ("square.grid.2x2", "Grid"), ("rectangle.split.3x1", "Columns"), ("square.grid.3x1.below.line.grid.1x2", "Size map")])
+    private let looks = Segments(symbols: [("list.bullet", "List"), ("square.grid.2x2", "Grid"), ("rectangle.split.3x1", "Columns"), ("square.split.bottomrightquarter", "Size map")])
     private let more = SoftButton("ellipsis", tip: "Sort and view options")
     private let search = SoftField("Search. Try kind:pdf, >10mb or date:week", symbol: "magnifyingglass")
     private let closeSearch = SoftButton("xmark", tip: "Close search")
@@ -37,6 +37,7 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation, QLPreviewPanelDataS
     private var everywhere = false
     private var hits: [Entry] = []
     private var sizeRefresh = false
+    private var recent = false
     private var failure: FSError?
     private(set) var focused = true
 
@@ -204,6 +205,7 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation, QLPreviewPanelDataS
                 guard let self, self.token == t else { return }
                 self.items.folder = path
                 self.failure = problem
+                if self.all.count > 5000 && list.count < self.all.count / 2 { Memory.release() }
                 self.all = list
                 if isNew { self.items.deselect(); self.scroll.contentView.scroll(to: .zero) }
                 if self.searching { return }
@@ -367,7 +369,9 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation, QLPreviewPanelDataS
         searcher?.cancel(); searcher = nil
         searching = false
         everywhere = false
+        recent = false
         search.text = ""
+        search.field.placeholderString = "Search. Try kind:pdf, >10mb or date:week"
         for v in [search, closeSearch, chips] as [NSView] { v.isHidden = true }
         pathBar.isHidden = false
         hits = []
@@ -383,6 +387,7 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation, QLPreviewPanelDataS
         // This folder answers at once; deeper folders stream in behind it.
         let order = state.order
         func ranked(_ list: [Entry]) -> [Entry] {
+            if recent { return list.filter { !$0.isFolder }.sorted { $0.modified > $1.modified } }
             guard !q.terms.isEmpty, order == SortOrder() else { return Sorter.sort(list, by: order) }
             var scored: [(entry: Entry, score: Int)] = list.map { ($0, q.score($0) ?? 0) }
             scored.sort { $0.score != $1.score ? $0.score > $1.score : Sorter.natural($0.entry.name, $1.entry.name) < 0 }
@@ -423,6 +428,42 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation, QLPreviewPanelDataS
                 self.updateFooter()
             }
         }
+    }
+
+    /// Lists files with identical contents and preselects every copy except the oldest.
+    @objc func findDuplicates(_ s: Any?) {
+        let dir = state.path
+        find(nil)
+        searcher?.cancel()
+        let job = Searcher(root: dir)
+        searcher = job
+        hits = []
+        search.text = ""
+        search.field.placeholderString = "Files with identical contents"
+        present(.none)
+        empty.isHidden = false
+        empty.set("square.on.square", "Comparing files…", "Only files of the same size are read.", nil)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let groups = Duplicates.find(in: dir, cancelled: { job.isCancelled })
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.searcher === job else { return }
+                self.searcher = nil
+                self.hits = groups.flatMap { $0 }
+                self.present(.none)
+                if groups.isEmpty { self.empty.isHidden = false; self.empty.set("checkmark.circle", "No duplicates", "Every file here is one of a kind.", nil); return }
+                let originals = Set(groups.map { $0[0].path })
+                self.items.select(IndexSet(self.hits.indices.filter { !originals.contains(self.hits[$0].path) }))
+                let extra = groups.reduce(Int64(0)) { $0 + $1[0].size * Int64($1.count - 1) }
+                Ops.shared.toast("The extra copies are selected. Moving them to Trash frees \(Format.bytes(extra)).", symbol: "square.on.square", time: 8)
+                self.window?.makeFirstResponder(self.items)
+            }
+        }
+    }
+    /// Files changed in the last week, anywhere in the home folder.
+    @objc func showRecent(_ s: Any?) {
+        if state.path != NSHomeDirectory() { navigate(NSHomeDirectory()) }
+        recent = true
+        search("date:week")
     }
 
     private func focusFiles(selectFirst: Bool) {
@@ -634,6 +675,33 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation, QLPreviewPanelDataS
         do { try NSWorkspace.shared.setDesktopImageURL(e.url, for: screen, options: [:]) } catch { Ops.shared.toast(error.localizedDescription, symbol: "exclamationmark.triangle") }
     }
 
+    @objc func pictureJob(_ s: NSMenuItem) {
+        let jobs: [Pictures.Job] = [.jpeg, .png, .half, .rotate], job = jobs[max(0, min(3, s.tag))], paths = current.filter { $0.kind == .image }.map(\.path)
+        Ops.shared.quick("Convert", busy: "Working on \(Format.count(paths.count, "picture"))") {
+            let made = try paths.map { p in try autoreleasepool { try Pictures.run(job, p) } }
+            return (made, UndoRecord(title: "Convert", steps: made.map { .created($0) }))
+        } done: { [weak self] in self?.load(change: .live, select: $0.map(Paths.name)); Memory.release() }
+    }
+    @objc func combinePDF(_ s: Any?) {
+        let paths = current.map(\.path)
+        Ops.shared.quick("Combine", busy: "Making a PDF") { let p = try Pictures.combine(paths); return ([p], UndoRecord(title: "Combine", steps: [.created(p)])) } done: { [weak self] in
+            self?.load(change: .live, select: $0.map(Paths.name)); Memory.release()
+        }
+    }
+    @objc func emptyTrash(_ s: Any?) {
+        let trash = NSHomeDirectory() + "/.Trash"
+        guard let list = try? Scan.list(trash, hidden: true) else {
+            Ops.shared.toast("Allow Full Disk Access for Folio in Privacy Settings to manage the Trash.", symbol: "lock", time: 6); return
+        }
+        guard !list.isEmpty else { Ops.shared.toast("Trash is already empty", symbol: "trash"); return }
+        root?.window_?.show(ConfirmSheet("Empty the Trash?", "\(Format.count(list.count, "item")) will be gone for good.", button: "Empty Trash") {
+            Ops.shared.quick("Empty Trash", toast: false, busy: "Emptying Trash") {
+                for e in list { try FileManager.default.removeItem(atPath: e.path) }
+                return ([], nil)
+            } done: { [weak self] _ in self?.load(change: .live) }
+        })
+    }
+
     // MARK: Clipboard
 
     @objc func cut(_ s: Any?) { putOnClipboard(cutting: true) }
@@ -695,6 +763,8 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation, QLPreviewPanelDataS
             m.addItem(.separator())
             add("Copy Folder Path", #selector(copyPath(_:)), "link")
             add("Open in Terminal", #selector(openTerminal(_:)), "terminal")
+            add("Find Duplicates", #selector(findDuplicates(_:)), "square.on.square")
+            if state.path.hasSuffix("/.Trash") { add("Empty Trash…", #selector(emptyTrash(_:)), "trash") }
             return m
         }
         let one = sel.count == 1 ? sel[0] : nil
@@ -730,6 +800,14 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation, QLPreviewPanelDataS
         add("Keep on Shelf", #selector(addToShelf(_:)), "tray.and.arrow.down")
         if sel.allSatisfy(\.isFolder) { add("Pin to Sidebar", #selector(addPin(_:)), "pin") }
         if one?.isLink == true { add("Show Original", #selector(revealOriginal(_:)), "arrow.turn.down.right") }
+        if sel.allSatisfy({ $0.kind == .image || $0.kind == .pdf }) {
+            let sub = NSMenu()
+            if sel.allSatisfy({ $0.kind == .image }) {
+                for (n, t) in ["Convert to JPEG", "Convert to PNG", "Half Size", "Rotate Right"].enumerated() { sub.addItem(withTitle: t, action: #selector(pictureJob(_:)), keyEquivalent: "").tag = n }
+            }
+            if sel.count > 1 || one?.kind == .image { sub.addItem(withTitle: "Combine into PDF", action: #selector(combinePDF(_:)), keyEquivalent: "") }
+            if sub.numberOfItems > 0 { add("Quick Actions", #selector(pictureJob(_:)), "wand.and.stars").submenu = sub }
+        }
         if one?.kind == .image { add("Set as Wallpaper", #selector(setWallpaper(_:)), "photo.on.rectangle") }
         let tags = NSMenu()
         let has = sel.map { Set(Tags.read($0.path)) }

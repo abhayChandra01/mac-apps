@@ -4,9 +4,11 @@ struct Place { var title: String, path: String, symbol: String, removable = fals
 
 @MainActor enum Places {
     static let changed = Notification.Name("folio.places")
+    /// Not a folder: opens the list of recently changed files.
+    static let recent = "folio:recent"
     static func favorites() -> [Place] {
         let h = NSHomeDirectory()
-        var list = [Place(title: "Home", path: h, symbol: "house"), Place(title: "Desktop", path: h + "/Desktop", symbol: "menubar.dock.rectangle"),
+        var list = [Place(title: "Recent", path: recent, symbol: "clock"), Place(title: "Home", path: h, symbol: "house"), Place(title: "Desktop", path: h + "/Desktop", symbol: "menubar.dock.rectangle"),
                     Place(title: "Documents", path: h + "/Documents", symbol: "doc"), Place(title: "Downloads", path: h + "/Downloads", symbol: "arrow.down.circle"),
                     Place(title: "Pictures", path: h + "/Pictures", symbol: "photo"), Place(title: "Movies", path: h + "/Movies", symbol: "film"),
                     Place(title: "Music", path: h + "/Music", symbol: "music.note"), Place(title: "Applications", path: "/Applications", symbol: "square.grid.2x2")]
@@ -50,8 +52,8 @@ final class PlaceRow: Box {
         place = p
         super.init(radius: 7)
         for l in [icon, label, track, bar] { layer?.addSublayer(l) }
-        registerForDraggedTypes(Drag.types)
-        toolTip = Format.short(p.path) + (p.usage.map { "  ·  \(Int($0 * 100))% full" } ?? "")
+        if p.path != Places.recent { registerForDraggedTypes(Drag.types) }
+        toolTip = p.path == Places.recent ? "Files changed in the last week" : Format.short(p.path) + (p.usage.map { "  ·  \(Int($0 * 100))% full" } ?? "")
         if p.ejectable {
             let b = SoftButton("eject.fill", tip: "Eject") {
                 let u = URL(fileURLWithPath: p.path)
@@ -275,7 +277,9 @@ final class SidebarView: Box {
         split = a.count
         rows = (a + b).map { p in
             let r = PlaceRow(p)
-            r.go = { [weak self] path, tab in if tab { self?.root?.window_?.newTab(at: path, background: false) } else { self?.root?.active.navigate(path) } }
+            r.go = { [weak self] path, tab in
+                if path == Places.recent { self?.root?.active.showRecent(nil) } else if tab { self?.root?.window_?.newTab(at: path, background: false) } else { self?.root?.active.navigate(path) }
+            }
             r.drop = { [weak self] in self?.root?.active.itemsDrop($0, into: $1, $2) ?? false }
             content.addSubview(r)
             return r

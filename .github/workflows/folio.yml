@@ -38,8 +38,10 @@ jobs:
           export HOME_DEMO=/Users/Shared/abhay
           clang -fobjc-arc Tools/vdisplay.m -framework AppKit -o /tmp/vdisplay && (/tmp/vdisplay & sleep 2)
           (CFFIXED_USER_HOME=$HOME_DEMO FOLIO_OUT=/tmp/out ./build/Folio-driver 2>&1 | tee /tmp/out/driver.log) & D=$!
-          for i in $(seq 100); do sleep 1; kill -0 $D 2>/dev/null || break; done
+          for i in $(seq 110); do sleep 1; kill -0 $D 2>/dev/null || break; done
           if kill -0 $D 2>/dev/null; then echo TIMEOUT; sample Folio-driver 1 -file /tmp/out/sample.txt; screencapture -x /tmp/out/zz-stuck.png; pkill Folio-driver; fi
+          (CFFIXED_USER_HOME=$HOME_DEMO FOLIO_HOLD=1 ./build/Folio-driver >/dev/null 2>&1 &) ; sleep 6; P=$(pgrep Folio-driver)
+          footprint $P > /tmp/out/footprint.txt; vmmap --summary $P > /tmp/out/vmmap.txt 2>&1; heap -s $P 2>/dev/null | head -60 > /tmp/out/heap.txt
           ls ~/Library/Logs/DiagnosticReports/ | grep -i folio && cat ~/Library/Logs/DiagnosticReports/Folio* | head -c 6000 || true
       - name: Release build
         if: contains(github.event.head_commit.message, '[release]')

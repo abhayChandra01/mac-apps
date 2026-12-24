@@ -153,7 +153,7 @@ final class ItemsView: Box, NSDraggingSource, NSTextFieldDelegate {
         var missing: [(Int, String)] = []
         for i in range {
             let p = entries[i].path
-            if let c = cells.removeValue(forKey: p) { next[p] = c; setUp(c, i) } else { missing.append((i, p)) }
+            if let c = cells.removeValue(forKey: p) { next[p] = c; if force { setUp(c, i) } } else { missing.append((i, p)) }
         }
         for c in cells.values { retire(c) }
         for (i, p) in missing {
@@ -377,6 +377,9 @@ final class ItemsView: Box, NSDraggingSource, NSTextFieldDelegate {
         guard let c = cells[entries[i].path] else { return }
         let e = entries[i]
         let f = NSTextField(string: e.name)
+        f.cell = CenteredCell(textCell: e.name)
+        f.isEditable = true
+        f.isSelectable = true
         f.font = Txt.body
         f.alignment = look == .grid ? .center : .left
         f.focusRingType = .none
@@ -390,7 +393,10 @@ final class ItemsView: Box, NSDraggingSource, NSTextFieldDelegate {
         f.cell?.usesSingleLineMode = true
         f.cell?.isScrollable = true
         f.delegate = self
-        f.frame = c.nameFrame.offsetBy(dx: c.frame.minX, dy: c.frame.minY).insetBy(dx: look == .grid ? -10 : 0, dy: 1.5)
+        var box = c.nameFrame.offsetBy(dx: c.frame.minX, dy: c.frame.minY)
+        // Room to type, without covering the whole row.
+        if look == .grid { box = box.insetBy(dx: -10, dy: 0) } else { box.size.width = min(box.width, max(180, Txt.width(e.name, Txt.body) + 60)) }
+        f.frame = box
         addSubview(f)
         editor = f
         editing = e
@@ -490,6 +496,17 @@ final class ItemsView: Box, NSDraggingSource, NSTextFieldDelegate {
     }
 
     override func accessibilityChildren() -> [Any]? { shown.compactMap { $0 < entries.count ? cells[entries[$0].path] : nil } }
+}
+
+/// Keeps text vertically centered while editing.
+final class CenteredCell: NSTextFieldCell {
+    private func inset(_ r: NSRect) -> NSRect {
+        let h = ceil(cellSize(forBounds: r).height)
+        return NSRect(x: r.minX + 3, y: r.minY + ((r.height - h) / 2).rounded(), width: r.width - 6, height: h)
+    }
+    override func drawingRect(forBounds r: NSRect) -> NSRect { super.drawingRect(forBounds: inset(r)) }
+    override func edit(withFrame r: NSRect, in v: NSView, editor: NSText, delegate: Any?, event: NSEvent?) { super.edit(withFrame: inset(r), in: v, editor: editor, delegate: delegate, event: event) }
+    override func select(withFrame r: NSRect, in v: NSView, editor: NSText, delegate: Any?, start: Int, length: Int) { super.select(withFrame: inset(r), in: v, editor: editor, delegate: delegate, start: start, length: length) }
 }
 
 /// Shared drag rules for rows, tabs, the sidebar and the path bar.

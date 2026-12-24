@@ -168,7 +168,7 @@ import UniformTypeIdentifiers
                 ctx.setFillColor(color.withAlphaComponent(T.dark ? 0.26 : 0.15).cgColor)
                 ctx.fillPath()
                 let ink = T.dark ? color.blended(withFraction: 0.35, of: .white) ?? color : color
-                symbol(ctx, kindSymbol(kind), ink.cgColor, center: CGPoint(x: 50, y: 50), height: 44, maxWidth: 52)
+                symbol(ctx, kindSymbol(kind), ink.cgColor, center: CGPoint(x: 50, y: 50), height: 56, maxWidth: 62)
                 return
             }
             let l: CGFloat = 17, rt: CGFloat = 83, b: CGFloat = 7, t: CGFloat = 94, r: CGFloat = 8, fold: CGFloat = 20
@@ -217,7 +217,7 @@ import UniformTypeIdentifiers
     private var failed: Set<String> = []
 
     static func wants(_ e: Entry) -> Bool {
-        if e.isCloudOnly { return false }
+        if e.isCloudOnly || e.size == 0 { return false }
         switch e.kind {
         case .image, .video, .pdf, .app: return true
         case .document, .sheet, .slides: return e.size > 0
@@ -253,7 +253,7 @@ import UniformTypeIdentifiers
             let img = rep?.cgImage
             let gone = (error as? QLThumbnailError)?.code == .requestCancelled
             DispatchQueue.main.async {
-                guard let img else { if !gone { self?.failed.insert(k) }; return }
+                guard let img else { if !gone { self?.fail(k) }; return }
                 self?.insert(k, img)
                 done(img)
             }
@@ -283,6 +283,8 @@ import UniformTypeIdentifiers
             store[key] = nil
         }
     }
+
+    private func fail(_ k: String) { if failed.count > 1000 { failed.removeAll() }; failed.insert(k) }
 
     func trim() { store.removeAll(); failed.removeAll(); bytes = 0 }
 }
