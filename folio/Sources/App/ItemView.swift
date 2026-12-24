@@ -315,19 +315,6 @@ final class ItemView: Box {
                 ctx.draw(c as! CGImage, in: CGRect(origin: .zero, size: f.size))
                 ctx.restoreGState()
             }
-            // How many files are riding along.
-            if count > 1, let t = Txt.image(count > 999 ? "999+" : "\(count)", .systemFont(ofSize: 10.5, weight: .bold), CGColor(gray: 1, alpha: 1), width: 60, scale: 2) {
-                let w = max(18, t.size.width + 10), b = body.offsetBy(dx: -r.minX, dy: -r.minY)
-                let dot = CGRect(x: min(r.width - w, b.maxX - w / 2 - 2), y: max(0, b.minY - 7), width: w, height: 18)
-                ctx.setFillColor(T.danger)
-                ctx.addPath(CGPath(roundedRect: dot, cornerWidth: 9, cornerHeight: 9, transform: nil))
-                ctx.fillPath()
-                ctx.saveGState()
-                ctx.translateBy(x: dot.midX - t.size.width / 2, y: dot.midY + t.size.height / 2)
-                ctx.scaleBy(x: 1, y: -1)
-                ctx.draw(t.image, in: CGRect(origin: .zero, size: t.size))
-                ctx.restoreGState()
-            }
             return true
         }
         return (img, r)

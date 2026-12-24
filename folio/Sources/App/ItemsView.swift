@@ -100,7 +100,11 @@ final class ItemsView: Box, NSDraggingSource, NSTextFieldDelegate {
     func fit() {
         guard let clip = enclosingScrollView?.contentView else { return }
         let size = CGSize(width: clip.bounds.width, height: 0)
-        if frame.width != size.width { setFrameSize(NSSize(width: size.width, height: frame.height)) }
+        if frame.width != size.width {
+            setFrameSize(NSSize(width: size.width, height: frame.height))
+            // Rows follow the new width straight away, not on the next scroll.
+            if !entries.isEmpty { shown = 0..<0; tile(force: true) }
+        }
         let h = max(contentHeight, clip.bounds.height - clip.contentInsets.top - clip.contentInsets.bottom)
         if frame.height != h { setFrameSize(NSSize(width: size.width, height: h)) }
     }
@@ -493,7 +497,8 @@ final class ItemsView: Box, NSDraggingSource, NSTextFieldDelegate {
             if let c = cells[entry.path], !card || many == 1 || i == lead {
                 let (img, r) = c.dragImage(card: card, count: i == lead ? many : 1)
                 // A card hangs just below the pointer, clear of the row being aimed at.
-                item.setDraggingFrame(card ? CGRect(origin: CGPoint(x: mouse.x + 2, y: mouse.y + 4), size: r.size) : r.offsetBy(dx: c.frame.minX, dy: c.frame.minY), contents: img)
+                // macOS adds its own count badge beside the pointer, so a pile sits a little further right.
+                item.setDraggingFrame(card ? CGRect(origin: CGPoint(x: mouse.x + (many > 1 ? 16 : 2), y: mouse.y + 4), size: r.size) : r.offsetBy(dx: c.frame.minX, dy: c.frame.minY), contents: img)
             } else if card {
                 // In a list one card stands for the whole pile.
                 item.setDraggingFrame(CGRect(x: mouse.x + 2, y: mouse.y + 4, width: 1, height: 1), contents: nil)

@@ -64,7 +64,7 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
         edge.zPosition = 4
         glow.cornerRadius = 9
         glow.cornerCurve = .continuous
-        glow.borderWidth = 1.5
+        glow.borderWidth = 1
         glow.opacity = 0
         glow.zPosition = 5
         layer?.addSublayer(edge)
@@ -120,6 +120,9 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
         let foot: CGFloat = 30
         let body = CGRect(x: 0, y: y, width: w, height: max(0, bounds.height - y - foot))
         scroll.frame = body
+        scroll.tile()
+        // Titles line up with the rows even when a mouse makes the scroll bar take up room.
+        if list { header.frame.size.width = scroll.contentView.bounds.width }
         columns?.frame = body
         map?.frame = body.insetBy(dx: 8, dy: 2)
         empty.frame = body
@@ -140,7 +143,7 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
         super.applyTheme()
         edge.colors = [T.sheet, T.sheet.copy(alpha: 0) ?? T.sheet]
         glow.backgroundColor = T.accent.withAlphaComponent(T.dark ? 0.1 : 0.06).cgColor
-        glow.borderColor = T.accent.withAlphaComponent(0.45).cgColor
+        glow.borderColor = T.accent.withAlphaComponent(0.32).cgColor
     }
     func itemsDropHover(_ v: ItemsView, _ on: Bool) {
         let o: Float = on ? 1 : 0

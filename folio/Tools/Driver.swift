@@ -9,12 +9,15 @@ import AppKit
 
     static func start() {
         print(String(format: "launch: window up %.0f ms after the process started", sinceLaunch()))
+        print("launch stages: " + marks.joined(separator: ", "))
         Task { @MainActor in
             while pane.items.entries.isEmpty { await wait(0.002) }
             print(String(format: "launch: first folder listed after %.0f ms", sinceLaunch()))
             await run(); print("driver done"); exit(0)
         }
     }
+    static var marks: [String] = []
+    static func mark(_ what: String) { marks.append(String(format: "%@ %.0f", what, sinceLaunch())) }
     static func sinceLaunch() -> Double {
         var info = kinfo_proc(), size = MemoryLayout<kinfo_proc>.stride
         var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
@@ -237,6 +240,10 @@ import AppKit
         // Speed and memory with a very large folder.
         let big = home + "/Big"
         for _ in 0..<2 {
+            let z = DispatchTime.now().uptimeNanoseconds
+            var seen = 0
+            try? Scan.each(big) { _ in seen += 1; return true }
+            print(String(format: "50,000 files: system call alone %.0f ms (%d)", ms(z), seen))
             let a = DispatchTime.now().uptimeNanoseconds
             let raw = (try? Scan.list(big, hidden: false)) ?? []
             let read = ms(a), b = DispatchTime.now().uptimeNanoseconds

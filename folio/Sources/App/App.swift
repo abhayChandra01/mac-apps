@@ -5,13 +5,22 @@ import UniformTypeIdentifiers
     private var watch: [Any] = []
 
     func applicationWillFinishLaunching(_ n: Notification) {
+        #if DRIVER
+        Driver.mark("will launch")
+        #endif
         NSApp.mainMenu = Menus.build()
+        #if DRIVER
+        Driver.mark("menus")
+        #endif
         let m = NSAppleEventManager.shared()
         // Sent by other apps for "Show in Finder" once Folio is the file viewer.
         m.setEventHandler(self, andSelector: #selector(reveal(_:reply:)), forEventClass: AEEventClass(kAEMiscStandards), andEventID: AEEventID(kAEMakeObjectsVisible))
     }
 
     func applicationDidFinishLaunching(_ n: Notification) {
+        #if DRIVER
+        Driver.mark("did launch")
+        #endif
         setLook()
         T = Theme.resolve()
         watch.append(NSApp.observe(\.effectiveAppearance) { _, _ in DispatchQueue.main.async { AppDelegate.retheme() } })
@@ -21,7 +30,16 @@ import UniformTypeIdentifiers
         p.setEventHandler { MainActor.assumeIsolated { Thumbs.shared.trim(); Art.clear(); Sym.clear(); TextCache.clear() } }
         p.resume()
         watch.append(p)
-        if BrowserWindow.all.isEmpty { BrowserWindow.restored().showWindow(nil) }
+        #if DRIVER
+        Driver.mark("theme")
+        #endif
+        if BrowserWindow.all.isEmpty {
+            let w = BrowserWindow.restored()
+            #if DRIVER
+            Driver.mark("window built")
+            #endif
+            w.showWindow(nil)
+        }
         NSApp.activate(ignoringOtherApps: true)
         #if DRIVER
         Driver.start()
@@ -116,7 +134,13 @@ import UniformTypeIdentifiers
 @main @MainActor enum Main {
     private static let delegate = AppDelegate()
     static func main() {
+        #if DRIVER
+        Driver.mark("main")
+        #endif
         let app = NSApplication.shared
+        #if DRIVER
+        Driver.mark("app object")
+        #endif
         app.delegate = delegate
         app.setActivationPolicy(.regular)
         app.run()
