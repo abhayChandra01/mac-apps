@@ -109,7 +109,7 @@ enum Sorter {
                 index.withUnsafeMutableBufferPointer { buf in
                     DispatchQueue.concurrentPerform(iterations: parts) { p in
                         let lo = p * step, hi = min(n, lo + step)
-                        if lo < hi { UnsafeMutableBufferPointer(rebasing: buf[lo..<hi]).sort(by: less) }
+                        if lo < hi { var run = UnsafeMutableBufferPointer(rebasing: buf[lo..<hi]); run.sort(by: less) }
                     }
                 }
                 // Merge the sorted runs two at a time.
