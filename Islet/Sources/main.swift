@@ -2,6 +2,22 @@ import AppKit
 
 if Helpers.run(CommandLine.arguments) { exit(0) }
 
+#if P1
+// macOS picks a speed-first allocator that leaves about 2 MB of half-empty pages behind. The compact mode can only be
+// chosen before a process starts, so start over once with it set. Same pid, and it takes about a millisecond.
+if getenv("MallocSpaceEfficient") == nil {
+    setenv("MallocSpaceEfficient", "1", 1)
+    #if P4
+    setenv("OS_ACTIVITY_MODE", "disable", 1)
+    #endif
+    var attr: posix_spawnattr_t?
+    posix_spawnattr_init(&attr)
+    posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_SETEXEC))
+    var pid = pid_t(0)
+    posix_spawn(&pid, Child.me, nil, &attr, CommandLine.unsafeArgv, environ)
+}
+#endif
+
 final class App: NSObject, NSApplicationDelegate {
     let panel = NotchPanel(), view = NotchView()
     func applicationDidFinishLaunching(_ n: Notification) {

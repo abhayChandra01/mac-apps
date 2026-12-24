@@ -1,5 +1,7 @@
 import AppKit
 import CoreAudio
+import IOKit.pwr_mgt
+import notify
 
 /// What is playing, from any app. The metadata reader is a separate process that only lives while
 /// audio is running or the panel is open; an idle Mac runs nothing at all.
@@ -28,8 +30,31 @@ final class NowPlaying {
     private var stopWork: DispatchWorkItem?
     private var device = AudioObjectID(0)
     private var failures = 0
-    var panelOpen = false { didSet { panelOpen ? start() : stopSoon() } }
+    var panelOpen = false { didSet { if panelOpen { start(); if (art?.width ?? 208) < 208 { child?.send("a") } } else { stopSoon() } } }
 
+    #if P3
+    // Core Audio's client library costs about 0.4 MB just to say "something is playing". The audio daemon also holds a
+    // power assertion exactly while sound runs, and powerd broadcasts assertion changes for free.
+    func begin() {
+        var token: Int32 = 0
+        notify_register_dispatch("com.apple.system.powermanagement.assertions.anychange", &token, .main) { [weak self] _ in self?.audioChanged() }
+        audioChanged()
+    }
+
+    private(set) var audioRunning = false
+    private func readAudio() -> Bool {
+        var d: Unmanaged<CFDictionary>?
+        guard IOPMCopyAssertionsByProcess(&d) == kIOReturnSuccess, let all = d?.takeRetainedValue() as? [NSNumber: [[String: Any]]] else { return false }
+        return all.values.contains { $0.contains { ($0["AssertName"] as? String)?.hasPrefix("com.apple.audio.") == true } }
+    }
+    private func audioChanged() {
+        audioRunning = readAudio()
+        #if BENCH
+        print("AUDIO \(audioRunning)", terminator: " ")
+        #endif
+        audioRunning ? start() : stopSoon()
+    }
+    #else
     func begin() {
         var a = address(kAudioHardwarePropertyDefaultOutputDevice)
         AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &a, .main) { [weak self] _, _ in self?.watchDevice() }
@@ -58,6 +83,7 @@ final class NowPlaying {
     }
 
     private func audioChanged() { audioRunning ? start() : stopSoon() }
+    #endif
 
     private var wanted: Bool { panelOpen || track.playing || audioRunning }
 
@@ -72,6 +98,16 @@ final class NowPlaying {
         stopWork = w
         DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: w)
     }
+
+    #if P5
+    /// The closed notch shows 22 points of artwork, so that is all it keeps.
+    func shrinkArt() {
+        guard let a = art, a.width > 44, let c = CGContext(data: nil, width: 44, height: 44, bitsPerComponent: 8, bytesPerRow: 176, space: a.colorSpace!, bitmapInfo: a.bitmapInfo.rawValue) else { return }
+        c.interpolationQuality = .high
+        c.draw(a, in: CGRect(x: 0, y: 0, width: 44, height: 44))
+        art = c.makeImage()
+    }
+    #endif
 
     private func start() {
         stopWork?.cancel()
@@ -101,6 +137,9 @@ final class NowPlaying {
             t.app = String(f[4]); t.title = String(f[7]); t.artist = String(f[8]); t.album = String(f[9])
             let artChanged = bytes >= 0
             if bytes > 0 { art = Self.image(Data(buffer[start..<start + bytes])) } else if bytes == 0 { art = nil }
+            #if P5
+            if !panelOpen { shrinkArt() }
+            #endif
             tint = Palette.rgb(UInt32(f[5], radix: 16) ?? 0xffffff)
             // Rebuilt rather than trimmed, so a big artwork frame does not leave a big buffer behind.
             buffer = Data(buffer[(start + max(bytes, 0))...])

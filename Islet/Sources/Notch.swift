@@ -201,9 +201,12 @@ final class NotchView: NSView, NSDraggingSource {
     private func settle() {
         guard state == .closed else { return }
         dropContent()
+        #if P5
+        NowPlaying.shared.shrinkArt()
+        #endif
         updateWings(force: true)
         layoutWindow()
-        #if RELIEF
+        #if P7
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { malloc_zone_pressure_relief(nil, 0) }
         #endif
     }
