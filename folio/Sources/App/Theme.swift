@@ -184,35 +184,45 @@ final class TextLayer: Quiet {
         let shape = "\(name)|\(size)|\(weight.rawValue)|\(scale)"
         let key = "\(shape)|\(color.components ?? [])"
         if let c = cache[key] { return c }
-        guard let m = masks[shape] ?? draw(name, size, weight, scale, shape),
-              let ctx = CGContext(data: nil, width: m.w, height: m.h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
-              let provider = CGDataProvider(data: m.alpha as CFData),
-              let mask = CGImage(maskWidth: m.w, height: m.h, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: m.w, provider: provider, decode: [1, 0], shouldInterpolate: false)
-        else { return nil }
-        ctx.setFillColor(color)
-        ctx.draw(mask, in: CGRect(x: 0, y: 0, width: m.w, height: m.h))
-        let out = ctx.makeImage()
+        guard let m = masks[shape] ?? draw(name, size, weight, scale, shape), let out = tint(m, color) else { return nil }
         if cache.count > 200 { cache.removeAll() }
         cache[key] = out
         return out
+    }
+
+    /// Pixels are stored blue, green, red, alpha.
+    private static func canvas(_ w: Int, _ h: Int) -> CGContext? {
+        CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+    }
+    private static func tint(_ m: Mask, _ color: CGColor) -> CGImage? {
+        guard m.alpha.count == m.w * m.h, let ctx = canvas(m.w, m.h), let px = ctx.data?.assumingMemoryBound(to: UInt8.self),
+              let c = NSColor(cgColor: color)?.usingColorSpace(.sRGB) else { return nil }
+        let bgr = [c.blueComponent, c.greenComponent, c.redComponent], opacity = c.alphaComponent
+        for y in 0..<m.h {
+            for x in 0..<m.w {
+                let a = CGFloat(m.alpha[m.alpha.startIndex + y * m.w + x]) * opacity
+                guard a > 0 else { continue }
+                let at = y * ctx.bytesPerRow + x * 4
+                for i in 0..<3 { px[at + i] = UInt8(min(255, max(0, bgr[i]) * a)) }
+                px[at + 3] = UInt8(a)
+            }
+        }
+        return ctx.makeImage()
     }
 
     private static func draw(_ name: String, _ size: CGFloat, _ weight: NSFont.Weight, _ scale: CGFloat, _ shape: String) -> Mask? {
         guard let base = NSImage(systemSymbolName: name, accessibilityDescription: nil),
               let img = base.withSymbolConfiguration(.init(pointSize: size, weight: weight)) else { return nil }
         let w = Int(ceil(img.size.width * scale)), h = Int(ceil(img.size.height * scale))
+        guard let ctx = canvas(w, h) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+        img.draw(in: CGRect(x: 0, y: 0, width: w, height: h))
+        NSGraphicsContext.restoreGraphicsState()
+        guard let px = ctx.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
         var alpha = Data(count: w * h)
-        let ok = alpha.withUnsafeMutableBytes { p -> Bool in
-            guard let ctx = CGContext(data: p.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(),
-                                      bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue) else { return false }
-            NSGraphicsContext.saveGraphicsState()
-            NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
-            img.draw(in: CGRect(x: 0, y: 0, width: w, height: h))
-            NSGraphicsContext.restoreGraphicsState()
-            return true
-        }
-        guard ok else { return nil }
+        for y in 0..<h { for x in 0..<w { alpha[y * w + x] = px[y * ctx.bytesPerRow + x * 4 + 3] } }
         let m = Mask(w: w, h: h, alpha: alpha)
         masks[shape] = m
         if !saving {

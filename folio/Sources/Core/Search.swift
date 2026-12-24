@@ -150,6 +150,7 @@ final class Searcher {
                     let e = Scan.entry(raw, parent: dir)
                     if e.isHidden && !hidden { return true }
                     if query.score(e) != nil { hits.append(e) }
+                    if hits.count == 1000 { let go = deliver(hits, onBatch); hits.removeAll(keepingCapacity: true); if !go { return false } }
                     if e.isFolder && !e.isLink && !skip.contains(e.name) && e.path != "/System/Volumes" && e.path != "/Volumes" { next.append(e.path) }
                     return true
                 }
@@ -157,14 +158,22 @@ final class Searcher {
                 scanned += seen
                 stack.append(contentsOf: next)
                 busy -= 1
-                let room = max(0, limit - found)
-                if hits.count > room { hits.removeLast(hits.count - room) }
-                found += hits.count
-                if found >= limit { stopped = true }
                 lock.broadcast()
                 lock.unlock()
-                if !hits.isEmpty { onBatch(hits) }
+                _ = deliver(hits, onBatch)
             }
         }
+    }
+
+    /// Passes results on up to the limit. False once there is no point in looking further.
+    private func deliver(_ hits: [Entry], _ onBatch: ([Entry]) -> Void) -> Bool {
+        lock.lock()
+        let part = hits.prefix(max(0, limit - found))
+        found += part.count
+        if found >= limit { stopped = true; lock.broadcast() }
+        let go = !stopped
+        lock.unlock()
+        if !part.isEmpty { onBatch(Array(part)) }
+        return go
     }
 }

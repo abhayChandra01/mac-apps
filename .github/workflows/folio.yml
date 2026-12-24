@@ -40,7 +40,7 @@ jobs:
           (CFFIXED_USER_HOME=$HOME_DEMO FOLIO_OUT=/tmp/out ./build/Folio-driver 2>&1 | tee /tmp/out/driver.log) & D=$!
           for i in $(seq 110); do sleep 1; kill -0 $D 2>/dev/null || break; done
           if kill -0 $D 2>/dev/null; then echo TIMEOUT; sample Folio-driver 1 -file /tmp/out/sample.txt; screencapture -x /tmp/out/zz-stuck.png; pkill Folio-driver; fi
-          for v in "A=1" "FOLIO_NOBAR=1"; do echo "variant $v"; env $v CFFIXED_USER_HOME=$HOME_DEMO FOLIO_HOLD=1 ./build/Folio-driver 2>&1 | grep -E 'hold|idle'; done | tee /tmp/out/variants.txt
+          CFFIXED_USER_HOME=$HOME_DEMO FOLIO_HOLD=1 ./build/Folio-driver 2>&1 | grep -E 'hold|idle|symbol' | tee /tmp/out/variants.txt
           (CFFIXED_USER_HOME=$HOME_DEMO FOLIO_HOLD=long ./build/Folio-driver >/dev/null 2>&1 &) ; sleep 6; P=$(pgrep Folio-driver)
           footprint $P > /tmp/out/footprint.txt; vmmap --summary $P > /tmp/out/vmmap.txt 2>&1; heap -sortBySize $P 2>&1 | head -90 > /tmp/out/heap.txt
           ls ~/Library/Logs/DiagnosticReports/ | grep -i folio && cat ~/Library/Logs/DiagnosticReports/Folio* | head -c 6000 || true
@@ -48,6 +48,12 @@ jobs:
         if: contains(github.event.head_commit.message, '[release]')
         run: |
           cd folio && ./build.sh app && ditto -c -k --keepParent build/Folio.app /tmp/out/Folio.zip && ls -la /tmp/out/Folio.zip
+          codesign -dv --verbose=2 build/Folio.app 2>&1 | head; lipo -info build/Folio.app/Contents/MacOS/Folio
+          for f in 256x256 32x32 16x16; do cp build/AppIcon.iconset/icon_$f.png /tmp/out/icon_$f.png; done
+          open -n build/Folio.app; sleep 6
+          P=$(pgrep -f 'Folio.app/Contents/MacOS/Folio' | head -1); echo "release app pid ${P:-not running}"
+          screencapture -x /tmp/out/99-release.png || true
+          footprint $P | grep phys_footprint; kill $P
       - name: Publish
         if: always()
         run: |

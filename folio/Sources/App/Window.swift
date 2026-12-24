@@ -193,11 +193,7 @@ final class BrowserWindow: NSWindowController, NSWindowDelegate, NSMenuItemValid
         super.init(window: w)
         // An empty toolbar moves the window buttons down, in line with the tabs.
         let bar = NSToolbar()
-        #if DRIVER
-        if ProcessInfo.processInfo.environment["FOLIO_NOBAR"] == nil { w.toolbar = bar }
-        #else
         w.toolbar = bar
-        #endif
         w.toolbarStyle = .unifiedCompact
         w.titlebarSeparatorStyle = .none
         w.delegate = self

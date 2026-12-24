@@ -30,6 +30,16 @@ import AppKit
         NSApp.sendEvent(e)
     }
     static func pick(_ names: String...) { pane.items.select(names: Set(names)) }
+    /// Blank symbols once slipped through because only the layout was checked.
+    static func symbolsVisible() -> Bool {
+        for name in ["folder", "clock", "chevron.left", "doc.text"] {
+            guard let img = Sym.image(name, 13, .medium, CGColor(red: 1, green: 0, blue: 0, alpha: 1)), let data = img.dataProvider?.data as Data? else { return false }
+            var solid = 0
+            for y in 0..<img.height { for x in 0..<img.width where data[y * img.bytesPerRow + x * 4 + 3] > 200 && data[y * img.bytesPerRow + x * 4 + 2] > 200 { solid += 1 } }
+            if solid < 10 || solid > img.width * img.height * 9 / 10 { return false }
+        }
+        return true
+    }
     static func check(_ ok: Bool, _ what: String) { print(ok ? "ok   \(what)" : "FAIL \(what)") }
 
     /// A point in a view as global screen coordinates measured from the top left.
@@ -74,6 +84,7 @@ import AppKit
         NSApp.appearance = NSAppearance(named: .aqua)
         await wait(1)
         print("idle memory \(memory())")
+        check(symbolsVisible(), "symbols are drawn")
         if ProcessInfo.processInfo.environment["FOLIO_HOLD"] != nil { pane.navigate(docs); await wait(1); print("hold \(memory())"); await wait(ProcessInfo.processInfo.environment["FOLIO_HOLD"] == "long" ? 12 : 0.5); print("hold end \(memory())"); return }
         pane.navigate(docs)
         await shot("01-list")
@@ -222,6 +233,10 @@ import AppKit
         print("after leaving big folder \(memory())")
         w.window!.close(); await wait(1.5)
         print("window closed \(memory())")
+        let foot = Process()
+        foot.executableURL = URL(fileURLWithPath: "/usr/bin/footprint")
+        foot.arguments = ["\(getpid())"]
+        try? foot.run(); foot.waitUntilExit()
     }
 }
 #endif

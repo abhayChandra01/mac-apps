@@ -387,7 +387,7 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
         // This folder answers at once; deeper folders stream in behind it.
         let order = state.order
         func ranked(_ list: [Entry]) -> [Entry] {
-            if recent { return Array(list.filter { !$0.isFolder && $0.size > 0 }.sorted { $0.modified > $1.modified }.prefix(300)) }
+            if recent { return newest(list) }
             guard !q.terms.isEmpty, order == SortOrder() else { return Sorter.sort(list, by: order) }
             var scored: [(entry: Entry, score: Int)] = list.map { ($0, q.score($0) ?? 0) }
             scored.sort { $0.score != $1.score ? $0.score > $1.score : Sorter.natural($0.entry.name, $1.entry.name) < 0 }
@@ -395,10 +395,11 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
         }
         hits = everywhere ? [] : ranked(all.filter { q.score($0) != nil })
         if q.isEmpty { present(.none); return }
-        let s = Searcher(root: everywhere ? "/" : state.path, limit: recent ? 60_000 : 5000)
+        let s = Searcher(root: everywhere ? "/" : state.path, limit: recent ? .max : 5000)
         if recent { s.skip = ["node_modules", "Library", "DerivedData"] }
         searcher = s
         present(.none)
+        let recent = self.recent
         let own = everywhere || recent ? Set<String>() : Set(hits.map(\.path)), hidden = Prefs.hidden
         let lock = NSLock()
         var found: [Entry] = [], scheduled = false
@@ -416,6 +417,8 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
             s.run(q, hidden: hidden) { batch in
                 lock.lock()
                 found.append(contentsOf: batch.filter { !own.contains($0.path) })
+                // Only the newest files are shown, so the rest needn't stay in memory.
+                if recent && found.count > 900 { found = newest(found) }
                 let go = !scheduled
                 scheduled = true
                 lock.unlock()
@@ -425,6 +428,8 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
                 guard let self, self.searcher === s else { return }
                 flush()
                 self.searcher = nil
+                found = []
+                Memory.tidy()
                 self.updateEmpty()
                 self.updateFooter()
             }
@@ -890,6 +895,11 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
         guard let path = (item as? NSURL)?.path, let e = current.first(where: { $0.path == path }), let c = items.cell(for: e), let w = window else { return .zero }
         return w.convertToScreen(c.convert(c.iconFrame, to: nil))
     }
+}
+
+/// What "Recent" lists: the 300 files changed last.
+private func newest(_ list: [Entry]) -> [Entry] {
+    Array(list.filter { !$0.isFolder && $0.size > 0 }.sorted { $0.modified > $1.modified }.prefix(300))
 }
 
 /// Files waiting to be moved by Paste, shown faded until then.
