@@ -10,9 +10,9 @@ final class Child {
 
     static let me = Bundle.main.executablePath ?? CommandLine.arguments[0]
 
-    /// Runs this same binary in one of its helper modes.
+    /// Runs one of the jobs in Helper/main.swift.
     @discardableResult
-    static func helper(_ args: [String], done: ((String) -> Void)? = nil) -> Child? { run(me, args, done: done) }
+    static func helper(_ args: [String], done: ((String) -> Void)? = nil) -> Child? { run((me as NSString).deletingLastPathComponent + "/IsletHelper", args, done: done) }
 
     @discardableResult
     static func run(_ path: String, _ args: [String], done: ((String) -> Void)? = nil) -> Child? {

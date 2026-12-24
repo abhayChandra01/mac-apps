@@ -70,9 +70,7 @@ final class NowPlaying {
 
     private var wanted: Bool {
         if panelOpen { return true }
-        #if !NOANNOUNCE
         if track.playing, Self.announcers[track.app] != nil { return false }
-        #endif
         return track.playing || audioRunning
     }
 
@@ -90,7 +88,6 @@ final class NowPlaying {
         DispatchQueue.main.asyncAfter(deadline: .now() + (noise ? 60 : 6), execute: w)
     }
 
-    #if P5
     /// The closed notch shows 22 points of artwork, so that is all it keeps.
     func shrinkArt() {
         guard let a = art, a.width > 44, let c = CGContext(data: nil, width: 44, height: 44, bitsPerComponent: 8, bytesPerRow: 176, space: a.colorSpace!, bitmapInfo: a.bitmapInfo.rawValue) else { return }
@@ -98,7 +95,6 @@ final class NowPlaying {
         c.draw(a, in: CGRect(x: 0, y: 0, width: 44, height: 44))
         art = c.makeImage()
     }
-    #endif
 
     private func start() {
         stopWork?.cancel()
@@ -128,9 +124,7 @@ final class NowPlaying {
             t.app = String(f[4]); t.title = String(f[7]); t.artist = String(f[8]); t.album = String(f[9])
             let artChanged = bytes >= 0
             if bytes > 0 { art = Self.image(Data(buffer[start..<start + bytes])) } else if bytes == 0 { art = nil }
-            #if P5
             if !panelOpen { shrinkArt() }
-            #endif
             tint = Palette.rgb(UInt32(f[5], radix: 16) ?? 0xffffff)
             // Rebuilt rather than trimmed, so a big artwork frame does not leave a big buffer behind.
             buffer = Data(buffer[(start + max(bytes, 0))...])

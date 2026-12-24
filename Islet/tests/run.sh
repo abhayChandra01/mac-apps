@@ -2,8 +2,12 @@
 # End-to-end run on a Mac without a notch: real pointer events, real pasteboard, real drags.
 # Writes screenshots, memory readings and pass/fail lines to $1.
 cd "$(dirname "$0")/.."; OUT=$1; mkdir -p "$OUT"; T=build/tests; mkdir -p $T
-swiftc -O tests/drive.swift -o $T/drive & swiftc -O tests/player.swift -o $T/player & wait
-D=$T/drive; A=build/Islet.app/Contents/MacOS/Islet
+player() { mkdir -p $T/Player.app/Contents/MacOS; swiftc -O tests/player.swift -o $T/Player.app/Contents/MacOS/player
+  printf '<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.spotify.client</string><key>CFBundleExecutable</key><string>player</string><key>CFBundlePackageType</key><string>APPL</string><key>LSUIElement</key><true/></dict></plist>' > $T/Player.app/Contents/Info.plist
+  codesign -f -s - $T/Player.app 2>/dev/null; }
+swiftc -O tests/drive.swift -o $T/drive & player & wait
+D=$T/drive; A=build/Islet.app/Contents/MacOS/Islet; H=build/Islet.app/Contents/MacOS/IsletHelper
+for m in --dark --mic --login; do echo "HELPERMODE $m $($H $m)"; done
 ok() { if eval "$2" >/dev/null 2>&1; then echo "PASS $1"; else echo "FAIL $1"; fi; }
 kb() { footprint -f bytes "$1" 2>/dev/null | awk '/phys_footprint:/{print int($2/1024); exit}'; }
 mem() { sleep "${2:-0.4}"; local h=$(pgrep -f nowplaying.dylib | head -1); echo "MEM $1 app=$(kb $P)KB helper=$([ -n "$h" ] && kb $h || echo 0)KB"; }
@@ -18,13 +22,15 @@ sleep 4; mem idle; shot 00-closed
 $D move $((W/2)) 10 sleep 0.12; shot 01-opening; sleep 0.7; tab 0; shot 02-music-empty; mem open-music-empty
 $D move 200 500 sleep 0.1; shot 03-closing; sleep 0.8; shot 04-closed; mem closed-again
 # music
-$T/player > "$OUT/player.log" 2>&1 & M=$!
+$T/Player.app/Contents/MacOS/player > "$OUT/player.log" 2>&1 & M=$!
 sleep 3; $D move $((W/2)) 10 sleep 1.5; shot 05-music; mem open-music
 ok "track title reached the app" "pgrep -f nowplaying.dylib"
 $D click $((X0+426)) 146 sleep 1; ok "next button" "grep -q next $OUT/player.log"; shot 06-next
 $D click $((X0+364)) 146 sleep 1; ok "play/pause button" "grep -Eq 'toggle|pause' $OUT/player.log"; shot 07-paused
 $D click $((X0+364)) 146 sleep 0.6 click $((X0+400)) 108 sleep 0.8; ok "seek" "grep -q seek $OUT/player.log"; shot 08-seek
 $D move 200 500 sleep 1.2; shot 09-music-closed; mem music-closed
+sleep 6; ok "reader sleeps while Spotify plays" "! pgrep -f nowplaying.dylib"; mem music-closed-later
+kill -USR1 $M; sleep 1.4; shot 09-track-peek; sleep 3; shot 09-track-after; ok "track change while closed" "grep -q skipped $OUT/player.log"
 # shelf
 F=$T/files; mkdir -p $F; echo hello > "$F/Notes.md"; cp "$OUT/05-music.png" "$F/Screenshot.png"; cp /System/Library/CoreServices/DefaultDesktop.heic $F/Wallpaper.heic 2>/dev/null
 $D copy "$F/Notes.md" "$F/Screenshot.png"

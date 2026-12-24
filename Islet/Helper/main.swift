@@ -1,13 +1,11 @@
-#if NOHELPERS
-enum Helpers { static func run(_ a: [String]) -> Bool { false } }
-#else
 import AppKit
 import CoreAudio
 import QuickLookThumbnailing
 import ServiceManagement
 import Vision
 
-/// `Islet --something`: short-lived children for the jobs that need heavy frameworks.
+/// `IsletHelper --something`: short-lived children for the jobs that need heavy frameworks. A separate binary, because
+/// even linking Vision, Quick Look and ServiceManagement costs the resident app memory.
 enum Helpers {
     static func run(_ a: [String]) -> Bool {
         guard a.count > 1, a[1].hasPrefix("--") else { return false }
@@ -151,4 +149,5 @@ enum Helpers {
         unsafeBitCast(f, to: Lock.self)()
     }
 }
-#endif
+
+exit(Helpers.run(CommandLine.arguments) ? 0 : 64)

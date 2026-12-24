@@ -63,16 +63,10 @@ final class NotchView: NSView, NSDraggingSource {
         body.shadowOffset = CGSize(width: 0, height: 6)
         stage.addSublayer(body)
         stage.addSublayer(clip)
-        #if NOPROMISE
-        registerForDraggedTypes([.fileURL])
-        #else
         registerForDraggedTypes([.fileURL, .URL, .string, .png, .tiff] + NSFilePromiseReceiver.readableDraggedTypes.map { .init($0) })
-        #endif
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self))
 
-        #if !NOMONITOR
         watchDrags()
-        #endif
         NowPlaying.shared.onChange = { [weak self] track, art in self?.playingChanged(track, art) }
         Shelf.shared.onChange = { [weak self] in self?.tab?.reload(); self?.refreshChrome(); self?.updateWings() }
         Focus.shared.onChange = { [weak self] in self?.tab?.reload(); self?.updateWings() }
@@ -201,14 +195,10 @@ final class NotchView: NSView, NSDraggingSource {
     private func settle() {
         guard state == .closed else { return }
         dropContent()
-        #if P5
         NowPlaying.shared.shrinkArt()
-        #endif
         updateWings(force: true)
         layoutWindow()
-        #if P7
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { malloc_zone_pressure_relief(nil, 0) }
-        #endif
     }
 
     private func dropContent() {
@@ -219,9 +209,6 @@ final class NotchView: NSView, NSDraggingSource {
     }
 
     func haptic() {
-        #if NOHAPTIC
-        return
-        #endif
         if !Prefs.noHaptics { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
     }
 
@@ -586,7 +573,12 @@ final class NotchView: NSView, NSDraggingSource {
 
     /// A file drag that starts anywhere makes the notch reach down with a drop target, so nobody has to
     /// aim at the screen edge (where macOS opens Mission Control). Costs nothing until a mouse button drags.
-    private var dragCount = NSPasteboard(name: .drag).changeCount, dragCheck = 0.0, hinting = false
+    #if LAZYDRAG
+    private lazy var dragCount = NSPasteboard(name: .drag).changeCount
+    #else
+    private var dragCount = NSPasteboard(name: .drag).changeCount
+    #endif
+    private var dragCheck = 0.0, hinting = false
     private var monitor: Any?
 
     private func watchDrags() {

@@ -23,21 +23,13 @@ static bool (*sendCommand)(int, id);
 static void (*setElapsed)(double);
 static void (*registerNotes)(dispatch_queue_t);
 
-#ifdef LEAN
 static NSUInteger lastArt;  // a fingerprint; the encoded image itself can be megabytes
-#define SAME_ART(d) (fingerprint(d) == lastArt)
-#define KEEP_ART(d) (lastArt = fingerprint(d))
 static NSUInteger fingerprint(NSData *d) {
     if (!d.length) return 0;
     const unsigned char *b = d.bytes; NSUInteger h = 1469598103934665603u;
     for (NSUInteger i = 0, step = MAX(d.length / 4096, 1); i < d.length; i += step) h = (h ^ b[i]) * 1099511628211u;
     return h ^ d.length;
 }
-#else
-static NSData *lastArt;
-#define SAME_ART(d) [d isEqual:lastArt]
-#define KEEP_ART(d) (lastArt = d)
-#endif
 static NSString *lastLine;
 static BOOL pending;
 
@@ -96,12 +88,12 @@ static void publish(NSDictionary *info, bool playing, NSString *bundle) {
     NSString *track = [NSString stringWithFormat:@"%@\t%@\t%@", title, clean(K("Artist")), clean(K("Album"))];
     long bytes = -1;
     NSData *pixels = nil;
-    if (art.length && !SAME_ART(art)) {
+    if (art.length && fingerprint(art) != lastArt) {
         pixels = scale(art, &tint);
         bytes = pixels.length;
-        KEEP_ART(art);
+        lastArt = fingerprint(art);
     } else if (!art.length && ![track isEqual:lastTrack]) {
-        bytes = 0; KEEP_ART(nil); tint = 0xffffff;
+        bytes = 0; lastArt = 0; tint = 0xffffff;
     }
     lastTrack = track;
     double rate = [K("PlaybackRate") doubleValue], elapsed = [K("ElapsedTime") doubleValue];
@@ -115,9 +107,7 @@ static void publish(NSDictionary *info, bool playing, NSString *bundle) {
     NSMutableData *out = [[line dataUsingEncoding:NSUTF8StringEncoding] mutableCopy];
     if (pixels) [out appendData:pixels];
     emit(out.bytes, out.length);
-#ifdef LEAN
     if (pixels) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), q, ^{ malloc_zone_pressure_relief(NULL, 0); });
-#endif
 }
 
 static void refresh(void) {
@@ -162,7 +152,7 @@ void islet_nowplaying(void) {
         buf[n] = 0;
         for (char *l = strtok(buf, "\n"); l; l = strtok(NULL, "\n")) {
             if (l[0] == 'c' && sendCommand) sendCommand(atoi(l + 1), nil);
-            if (l[0] == 'a') { KEEP_ART(nil); lastLine = nil; refresh(); }
+            if (l[0] == 'a') { lastArt = 0; lastLine = nil; refresh(); }
             if (l[0] == 's' && setElapsed) setElapsed(atof(l + 1));
         }
     });
