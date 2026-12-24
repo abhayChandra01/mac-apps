@@ -57,6 +57,7 @@ final class RootView: Box {
             Motion.slide(panes[1].layer, from: CGPoint(x: min(80, from.width / 8), y: 0))
         } else { panes[1 - activeIndex].navigate(path) }
         focus(panes[1 - activeIndex])
+        focusFiles()
         changed()
     }
     /// Closes the pane that isn't in use.
@@ -79,7 +80,7 @@ final class RootView: Box {
         sidebar.mark(p.folder)
         selectionChanged(p)
     }
-    func focusOther() { guard panes.count == 2 else { return }; window?.makeFirstResponder(panes[1 - activeIndex].items) }
+    func focusOther() { guard panes.count == 2 else { return }; focus(panes[1 - activeIndex]); focusFiles() }
     func focusFiles() { window?.makeFirstResponder(active.items) }
     private func updateFocus() { for (i, p) in panes.enumerated() { p.setFocused(i == activeIndex, split: panes.count == 2) } }
 
