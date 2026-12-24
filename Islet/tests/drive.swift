@@ -25,6 +25,8 @@ while !a.isEmpty {
         glide(CGPoint(x: n(), y: n()), .leftMouseDragged, steps: 15); usleep(500_000); post(.leftMouseUp, at)
     case "cmd":              // Command + a key, by virtual key code
         let k = CGKeyCode(n())
+        CGEvent(keyboardEventSource: nil, virtualKey: 55, keyDown: true)!.post(tap: .cghidEventTap); usleep(60000)
+        defer { CGEvent(keyboardEventSource: nil, virtualKey: 55, keyDown: false)!.post(tap: .cghidEventTap); usleep(200_000) }
         for d in [true, false] { let e = CGEvent(keyboardEventSource: nil, virtualKey: k, keyDown: d)!; e.flags = .maskCommand; e.post(tap: .cghidEventTap); usleep(60000) }
     case "scroll":
         let d = Int32(n())

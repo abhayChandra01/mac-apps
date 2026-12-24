@@ -36,10 +36,10 @@ osascript -e 'tell application "Finder"' -e activate -e "set w to make new Finde
 $D cmd 8 sleep 0.8; screencapture -x "$OUT/10-finder-copy.png"; osascript -e 'tell application "Finder" to close every window'
 $D move $((W/2)) 10 sleep 1; shot 10-paste-pill
 tab 1; $D click $((X0+519)) 55 sleep 2; shot 11-shelf; mem open-shelf
-ok "paste holds 2 files" "[ \$(plutil -p ~/Library/Application\ Support/Islet/shelf.plist | grep -c '\"path\"') = 2 ]"
-rm -rf ~/Desktop/Notes.md ~/Desktop/Screenshot.png
-$D drag $((X0+72)) 95 300 520 sleep 2; ok "drag one file out to the desktop" "ls ~/Desktop/Notes.md || ls ~/Desktop/Screenshot.png"; screencapture -x "$OUT/12-dragged-out.png"
-ok "original still there" "ls $F/Notes.md $F/Screenshot.png"
+ok "copy 3 files in Finder, press Paste" "[ \$(plutil -p ~/Library/Application\ Support/Islet/shelf.plist | grep -c '\"path\"') = 3 ]"
+rm -f ~/Desktop/{Notes.md,Screenshot.png,Wallpaper.heic}
+$D drag $((X0+72)) 95 300 520 sleep 2; ok "drag one file out to the desktop" "ls ~/Desktop/Wallpaper.heic"; screencapture -x "$OUT/12-dragged-out.png"
+ok "dragging out leaves the original" "ls $F/Wallpaper.heic"
 # drop a file in: a Finder window at a known place
 mkdir -p $T/in; echo x > "$T/in/Dropped.txt"
 osascript -e "tell application \"Finder\"" -e "activate" -e "set w to make new Finder window to (POSIX file \"$PWD/$T/in\" as alias)" -e "set current view of w to icon view" -e "set bounds of w to {100, 300, 700, 650}" -e "set position of item 1 of w to {150, 100}" -e "end tell" >/dev/null 2>&1
