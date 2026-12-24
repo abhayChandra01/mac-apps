@@ -384,7 +384,9 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation, QLPreviewPanelDataS
         let order = state.order
         func ranked(_ list: [Entry]) -> [Entry] {
             guard !q.terms.isEmpty, order == SortOrder() else { return Sorter.sort(list, by: order) }
-            return list.map { ($0, q.score($0) ?? 0) }.sorted { $0.1 != $1.1 ? $0.1 > $1.1 : Sorter.natural($0.0.name, $1.0.name) < 0 }.map(\.0)
+            var scored: [(entry: Entry, score: Int)] = list.map { ($0, q.score($0) ?? 0) }
+            scored.sort { $0.score != $1.score ? $0.score > $1.score : Sorter.natural($0.entry.name, $1.entry.name) < 0 }
+            return scored.map(\.entry)
         }
         hits = everywhere ? [] : ranked(all.filter { q.score($0) != nil })
         if q.isEmpty { present(.none); return }

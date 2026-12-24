@@ -340,10 +340,17 @@ final class Palette: Sheet {
     func type(_ s: String) { field.text = s; filter(s) }
     private func filter(_ text: String) {
         let t = text.trimmingCharacters(in: .whitespaces)
-        let ranked = t.isEmpty ? Array(source.prefix(limit))
-            : source.enumerated().compactMap { i, x in Query.fuzzy(t, x.title).map { ($0 + (x.isFolder ? 2 : 0), i) } }
-                .sorted { $0.0 != $1.0 ? $0.0 > $1.0 : $0.1 < $1.1 }.prefix(limit).map { source[$0.1] }
-        shown = Array(ranked)
+        var ranked: [Item] = []
+        if t.isEmpty { ranked = Array(source.prefix(limit)) } else {
+            var scored: [(score: Int, index: Int)] = []
+            for (i, item) in source.enumerated() {
+                guard let m = Query.fuzzy(t, item.title) else { continue }
+                scored.append((m + (item.isFolder ? 2 : 0), i))
+            }
+            scored.sort { $0.score != $1.score ? $0.score > $1.score : $0.index < $1.index }
+            ranked = scored.prefix(limit).map { source[$0.index] }
+        }
+        shown = ranked
         if t.hasPrefix("/") || t.hasPrefix("~") || (t.count > 1 && shown.count < limit) {
             deep(t) { [weak self] more in
                 guard let self, self.field.text.trimmingCharacters(in: .whitespaces) == t else { return }

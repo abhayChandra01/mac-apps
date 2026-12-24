@@ -356,7 +356,10 @@ final class BrowserWindow: NSWindowController, NSWindowDelegate, NSMenuItemValid
                 let lock = NSLock()
                 var found: [Entry] = []
                 search.run(q, hidden: false, threads: 3) { b in lock.lock(); found += b; lock.unlock() }
-                let best = found.map { ($0, (q.score($0) ?? 0) * 4 - $0.path.count) }.sorted { $0.1 > $1.1 }.prefix(9).map(\.0)
+                // Good names first, then the shallowest folder.
+                var scored: [(entry: Entry, score: Int)] = found.map { ($0, (q.score($0) ?? 0) * 4 - $0.path.count) }
+                scored.sort { $0.score > $1.score }
+                let best = scored.prefix(9).map(\.entry)
                 DispatchQueue.main.async {
                     guard running === search else { return }
                     reply(best.map { e in .init(title: e.name, detail: Format.short(e.path), symbol: "folder", isFolder: true) { self?.root.active.navigate(e.path) } })

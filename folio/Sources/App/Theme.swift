@@ -53,7 +53,7 @@ struct Theme {
 }
 
 /// The current theme. Set once at launch and again when the appearance or accent changes.
-@MainActor var T = Theme(dark: false, accent: .systemBlue)
+nonisolated(unsafe) var T = Theme(dark: false, accent: .systemBlue)
 
 @MainActor protocol Themed { func applyTheme() }
 
