@@ -13,7 +13,9 @@ import AppKit
     private var root: RootView? { (NSApp.keyWindow?.windowController as? BrowserWindow ?? BrowserWindow.all.last)?.root }
 
     func toast(_ text: String, symbol: String = "checkmark", undo: Bool = false, time: TimeInterval = 4) {
-        root?.toasts.show(text, symbol: symbol, action: undo ? ("Undo", { [weak self] in self?.undo() }) : nil, time: time)
+        var action: PillAction?
+        if undo { action = PillAction(title: "Undo") { Ops.shared.undo() } }
+        root?.toasts.show(text, symbol: symbol, action: action, time: time)
     }
     private func fail(_ errors: [String]) {
         guard let f = errors.first else { return }
@@ -118,11 +120,13 @@ import AppKit
     }
 }
 
+struct PillAction { var title: String; var run: () -> Void }
+
 /// Bottom-center pills: results with Undo, and progress with Cancel.
 final class ToastStack: Box {
     private var pills: [Pill] = []
 
-    func show(_ text: String, symbol: String, action: (String, () -> Void)?, time: TimeInterval) {
+    func show(_ text: String, symbol: String, action: PillAction?, time: TimeInterval) {
         // A new result replaces the previous one. Progress stays.
         for p in pills where !(p is ProgressPill) { remove(p) }
         let p = Pill(text, symbol: symbol, action: action)
@@ -169,7 +173,7 @@ class Pill: Box {
     var close: (() -> Void)?
     var tall: CGFloat { 34 }
 
-    init(_ text: String, symbol: String, action: (String, () -> Void)?) {
+    init(_ text: String, symbol: String, action: PillAction?) {
         label = Label(text, Txt.bodyMedium)
         self.symbol = symbol
         super.init(radius: 17)
@@ -179,8 +183,8 @@ class Pill: Box {
         layer?.shadowOffset = CGSize(width: 0, height: 4)
         layer?.addSublayer(icon)
         addSubview(label)
-        if let (t, run) = action {
-            let b = SoftButton(title: t) { [weak self] in run(); self?.close?() }
+        if let action {
+            let b = SoftButton(title: action.title) { [weak self] in action.run(); self?.close?() }
             b.tint = { T.accentText }
             b.layer?.cornerRadius = 11
             addSubview(b)
@@ -225,7 +229,7 @@ final class ProgressPill: Pill {
     private let detail = Label("", Txt.small, { T.second })
     private var part: CGFloat = 0
     init(_ text: String, cancel: (() -> Void)?) {
-        super.init(text, symbol: "arrow.triangle.2.circlepath", action: cancel.map { ("Stop", $0) })
+        super.init(text, symbol: "arrow.triangle.2.circlepath", action: cancel.map { PillAction(title: "Stop", run: $0) })
         for l in [track, bar] { l.cornerRadius = 1.5; layer?.addSublayer(l) }
         addSubview(detail)
     }

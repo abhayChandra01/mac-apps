@@ -109,3 +109,13 @@ import UniformTypeIdentifiers
         return true
     }
 }
+
+@main @MainActor enum Main {
+    private static let delegate = AppDelegate()
+    static func main() {
+        let app = NSApplication.shared
+        app.delegate = delegate
+        app.setActivationPolicy(.regular)
+        app.run()
+    }
+}
