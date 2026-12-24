@@ -92,7 +92,7 @@ final class Sampler {
         }
         let now = CFAbsoluteTimeGetCurrent()
         defer { lastNet = (i, o, now) }
-        guard let l = lastNet, now > l.t, i >= l.i, o >= l.o else { return (0, 0) }
+        guard let l = lastNet, now > l.t, now - l.t < 5, i >= l.i, o >= l.o else { return (0, 0) }   // an old reading says nothing about now
         return (Double(i - l.i) / (now - l.t), Double(o - l.o) / (now - l.t))
     }
 

@@ -10,7 +10,7 @@ concurrency:
 jobs:
   build:
     runs-on: xcode-27
-    timeout-minutes: 8
+    timeout-minutes: 11
     steps:
       - uses: actions/checkout@v4
       - name: Build and test
@@ -20,6 +20,11 @@ jobs:
           mkdir -p ../out; exec > >(tee ../out/log.txt) 2>&1
           ./build.sh
           ./tests/run.sh ../out
+      - name: Measure memory and opening time
+        if: contains(github.event.head_commit.message, '[bench]')
+        working-directory: Islet
+        timeout-minutes: 3
+        run: ./tests/bench.sh now ""
       - name: Pack the app
         if: always()
         run: '[ ! -d Islet/build/Islet.app ] || ditto -c -k --keepParent Islet/build/Islet.app out/Islet.zip'

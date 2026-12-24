@@ -28,6 +28,7 @@ enum Palette {
     static let tertiary = white(0.32)
     static let card = white(0.07)
     static let cardHover = white(0.13)
+    static let hairline = white(0.07)
     static let blue = rgb(0x5AC8FA)
     static let purple = rgb(0xB79CFF)
     static let teal = rgb(0x5EEAD4)
@@ -60,7 +61,14 @@ func roundRect(_ r: CGRect, _ radius: CGFloat, _ color: CGColor) -> Layer {
     l.cornerRadius = radius
     l.cornerCurve = .continuous
     l.backgroundColor = color
+    if color === Palette.card { edge(l) }
     return l
+}
+
+/// A hairline of light around a card, so that it reads as a surface and not as a hole.
+func edge(_ l: CALayer) {
+    l.borderWidth = 1 / screenScale
+    l.borderColor = Palette.hairline
 }
 
 /// Parses the M/L/C/Z strings that tools/gen_icons.py writes.
@@ -167,13 +175,13 @@ func ease(_ l: CALayer, _ key: String, to: Any, from: Any? = nil, _ duration: Do
 }
 
 /// The staggered entrance every tab uses.
-func enter(_ layers: [CALayer], dx: CGFloat = 0, dy: CGFloat = 12, delay: Double = 0.05, step: Double = 0.028) {
+func enter(_ layers: [CALayer], dx: CGFloat = 0, dy: CGFloat = 12, delay: Double = 0.03, step: Double = 0.018) {
     for (i, l) in layers.enumerated() {
-        let d = delay + Double(i) * step
+        let d = delay + Double(min(i, 9)) * step      // a long list must not keep the last items waiting
         let o = l.opacity
-        ease(l, "opacity", to: o, from: 0, 0.22, delay: d)
-        if dy != 0 { spring(l, "transform.translation.y", to: 0, from: dy, delay: d, stiffness: 260, damping: 24) }
-        if dx != 0 { spring(l, "transform.translation.x", to: 0, from: dx, delay: d, stiffness: 260, damping: 26) }
+        ease(l, "opacity", to: o, from: 0, 0.18, delay: d)
+        if dy != 0 { spring(l, "transform.translation.y", to: 0, from: dy, delay: d, stiffness: 340, damping: 28) }
+        if dx != 0 { spring(l, "transform.translation.x", to: 0, from: dx, delay: d, stiffness: 340, damping: 30) }
     }
 }
 
@@ -195,11 +203,11 @@ class Button: Layer {
     func setHover(_ h: Bool) {
         guard h != hovered else { return }
         hovered = h
-        ease(self, "backgroundColor", to: h ? over : rest, 0.16)
+        ease(self, "backgroundColor", to: h ? over : rest, h ? 0.08 : 0.2)
         onHover?(h)
     }
     func setPressed(_ p: Bool) {
-        spring(self, "transform.scale", to: p ? 0.92 : 1.0, stiffness: 500, damping: p ? 40 : 18)
+        spring(self, "transform.scale", to: p ? 0.94 : 1.0, stiffness: 600, damping: p ? 44 : 20)
     }
     func restyle(rest: CGColor, over: CGColor) {
         self.rest = rest; self.over = over
@@ -215,6 +223,7 @@ func makeButton(_ frame: CGRect, radius: CGFloat, label: String, rest: CGColor =
     b.cornerCurve = .continuous
     b.rest = rest; b.over = over
     b.backgroundColor = rest
+    if rest === Palette.card { edge(b) }
     b.label = label
     b.action = action
     return b

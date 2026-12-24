@@ -2,7 +2,7 @@
 
 A tiny Mac app that lives in the notch. Point at the notch and it opens; move away and it closes.
 
-- **Music:** what is playing in any app (Spotify, Apple Music, browsers), with artwork, scrubbing and controls. The closed notch shows the cover and an equaliser.
+- **Music:** what is playing in any app (Spotify, Apple Music, browsers), with artwork, scrubbing and controls. Click the cover to go to the player. The closed notch shows the cover and an equaliser.
 - **Shelf:** copy files and press Paste, or drag them to the notch, and they are held there. Drag one out, or all at once, or AirDrop them. Dragging out copies; hold Command to move. Files expire after a day by default.
 - **Stats:** CPU, memory, GPU, network, disk and battery.
 - **Timer:** a countdown that also shows in the closed notch.
@@ -15,7 +15,17 @@ Swipe sideways to change tabs. On a Mac without a notch, Islet draws one. Needs 
 `./build.sh` makes a universal `build/Islet.app` (Xcode command line tools required).
 `ARCHS=arm64 ./build.sh && ./tests/run.sh out` runs the end-to-end test, which moves the real pointer and uses the real clipboard: run it on a spare Mac or in CI. It deletes Islet's own saved shelf and settings first.
 
+## Speed
+
+- A pointer that slows down on the notch opens it on that very mouse event. One that is still moving fast gets 60 ms to leave again, so sweeping along the menu bar does not open it.
+- The panel's layers are built and handed to the window server before anything else happens. Helper processes (the media reader, thumbnails, the dark mode and microphone readings) start 30 ms later.
+- Stats shows numbers with the first frame: CPU is counted from the previous reading, and a sharper reading follows 0.3 s later.
+- The panel closes 140 ms after the pointer leaves.
+- `tests/bench.sh now ""` prints `us<n>` and `again<n>`: microseconds from "open" to the finished layer tree for tab n, first and second time.
+
 ## Memory
+
+Version 1.1 (rim light, music wash, card edges, cover button) measures 8.1 MB idle and 9.8 MB at the end of the end-to-end test in the same setup as below.
 
 `tests/bench.sh final ""` reproduces the first table's method (median of four launches, `phys_footprint`, macOS 27.0.1, Apple silicon VM). An empty AppKit window with default settings uses 8.6 MB in the same run.
 

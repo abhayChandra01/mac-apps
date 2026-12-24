@@ -25,12 +25,17 @@ class Tab {
     func close() {}
     func scroll(_ d: CGFloat) -> Bool { false }
     func add(_ l: CALayer) { layer.addSublayer(l); parts.append(l) }
+    /// Starting another process takes a few milliseconds; the panel's first frame goes out before that.
+    func afterFrame(_ f: @escaping () -> Void) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [weak self] in if self != nil { f() } }
+    }
 }
 
 // MARK: Music
 
 final class MusicTab: Tab {
-    private let art = Layer(), glow = Layer()
+    private let art = Layer(), glow = Layer(), wash = Layer()
+    private var track: Layer!
     private var title: Text!, artist: Text!, now: Text!, left: Text!
     private var bar: Button!, fill: Layer!, knob: Layer!, bars: Bars!
     private var playIcon: Shape!, pauseIcon: Shape!
@@ -40,6 +45,11 @@ final class MusicTab: Tab {
     override var interval: Double { 1 }
 
     override func build() {
+        // The cover lights the panel: a wide, soft wash of its colour behind everything.
+        wash.frame = CGRect(x: -30, y: 28, width: 400, height: 84)
+        wash.shadowPath = CGPath(ellipseIn: wash.bounds, transform: nil)
+        wash.shadowRadius = 56; wash.shadowOpacity = 0.3; wash.shadowOffset = .zero
+        layer.addSublayer(wash)
         glow.frame = CGRect(x: 30, y: 24, width: 92, height: 92)
         glow.cornerRadius = 20
         glow.shadowRadius = 22; glow.shadowOpacity = 0.55; glow.shadowOffset = .zero
@@ -59,7 +69,7 @@ final class MusicTab: Tab {
         bar.frame = CGRect(x: Self.barX, y: 68, width: Self.barW, height: 20)
         bar.over = Palette.clear
         bar.label = "Playback position"
-        let track = roundRect(CGRect(x: 0, y: 7.5, width: Self.barW, height: 5), 2.5, Palette.white(0.16))
+        track = roundRect(CGRect(x: 0, y: 7.5, width: Self.barW, height: 5), 2.5, Palette.white(0.16))
         fill = roundRect(CGRect(x: 0, y: 7.5, width: 0, height: 5), 2.5, Palette.primary)
         fill.anchorPoint = CGPoint(x: 0, y: 0.5)
         fill.position = CGPoint(x: 0, y: 10)
@@ -67,7 +77,9 @@ final class MusicTab: Tab {
         knob.setValue(0, forKeyPath: "transform.scale")
         bar.addSublayer(track); bar.addSublayer(fill); bar.addSublayer(knob)
         bar.onHover = { [unowned self] h in
-            spring(self.knob, "transform.scale", to: h || self.scrubbing ? 1.0 : 0.0, stiffness: 420, damping: 24)
+            let on = h || self.scrubbing
+            spring(self.knob, "transform.scale", to: on ? 1.0 : 0.0, stiffness: 420, damping: 24)
+            for l in [self.track!, self.fill!] { spring(l, "transform.scale.y", to: on ? 1.5 : 1.0, stiffness: 420, damping: 26) }
         }
         bar.drag = { [unowned self] p, done in self.scrub(p.x, done) }
 
@@ -81,7 +93,14 @@ final class MusicTab: Tab {
         playIcon = p1
         pauseIcon = makeIcon(Icon.pause, size: 20, at: CGPoint(x: 22, y: 22), color: Palette.black, width: 0.8, fill: true)
         play.addSublayer(pauseIcon)
-        full = [title, artist, bars, now, bar, left, prev, play, next]
+        // The cover is a way back to whatever is playing.
+        let cover = makeButton(art.frame, radius: 16, label: "Open the player", over: Palette.clear) { [unowned self] in
+            let app = NowPlaying.shared.track.app
+            guard !app.isEmpty else { return }
+            Child.run("/usr/bin/open", ["-b", app]); self.ui.close()
+        }
+        cover.onHover = { [unowned self] h in ease(self.art, "opacity", to: Float(h ? 0.82 : 1), 0.15) }
+        full = [title, artist, bars, now, bar, left, prev, play, next, cover]
         full.forEach(add)
 
         let note = makeIcon(Icon.music, size: 34, at: CGPoint(x: 76, y: 70), color: Palette.tertiary, width: 2)
@@ -102,6 +121,7 @@ final class MusicTab: Tab {
         full.forEach { $0.isHidden = !has }
         empty.forEach { $0.isHidden = has }
         glow.isHidden = !has || n.art == nil
+        wash.isHidden = glow.isHidden
         guard has else { art.contents = nil; shownArt = nil; shownTitle = ""; return }
         if shownTitle != n.track.title || first {
             shownTitle = n.track.title
@@ -113,6 +133,7 @@ final class MusicTab: Tab {
             shownArt = n.art
             art.contents = n.art
             glow.shadowColor = n.tint
+            if first { wash.shadowColor = n.tint } else { ease(wash, "shadowColor", to: n.tint, 0.6) }
             bars.tint(n.tint)
             if !first { spring(art, "transform.scale", to: 1.0, from: 0.86, stiffness: 300, damping: 18); ease(art, "opacity", to: Float(1), from: Float(0.2), 0.25) }
         }
@@ -251,9 +272,10 @@ final class ShelfTab: Tab {
             if !first { spring(t, "transform.scale", to: 1.0, from: 0.4, stiffness: 340, damping: 18); ease(t, "opacity", to: Float(1), from: Float(0), 0.15) }
             return t
         }
-        if first { enter(tiles, delay: 0.12) }
+        if first { enter(tiles, delay: 0.06) }
         clamp()
-        Shelf.shared.makeThumbs(items) { [weak self] in self?.thumbs() }
+        let make = { [weak self] in Shelf.shared.makeThumbs(items) { self?.thumbs() } }
+        if first { afterFrame(make) } else { make() }
     }
 
     private func tile(_ i: Shelf.Item) -> Tile {
@@ -335,12 +357,13 @@ final class StatsTab: Tab {
             card.masksToBounds = true
             let (track, arc) = makeRing(center: CGPoint(x: 61, y: 42), radius: 27, width: 6, color: color)
             let v = makeText("–", size: 14, weight: .bold, frame: CGRect(x: 31, y: 33, width: 60, height: 18), align: .center, digits: true)
-            let t = makeText(name, size: 11, weight: .semibold, color: color, frame: CGRect(x: 10, y: 79, width: 60, height: 14))
-            let n = makeText("", size: 10, weight: .medium, color: Palette.secondary, frame: CGRect(x: 50, y: 80, width: 62, height: 13), align: .right, digits: true)
+            let t = makeText(name, size: 11, weight: .semibold, color: color, frame: CGRect(x: 12, y: 79, width: 60, height: 14))
+            let n = makeText(i == 0 ? "\(ProcessInfo.processInfo.activeProcessorCount) cores" : "", size: 10, weight: .medium, color: Palette.secondary,
+                             frame: CGRect(x: 48, y: 80, width: 62, height: 13), align: .right, digits: true)
             let line = Shape(), area = Shape()
             for s in [area, line] { s.frame = CGRect(x: 0, y: 98, width: 122, height: 34); s.contentsScale = screenScale }
-            line.fillColor = nil; line.strokeColor = color; line.lineWidth = 1.5; line.lineJoin = .round
-            area.fillColor = color.copy(alpha: 0.16)
+            line.fillColor = nil; line.strokeColor = color; line.lineWidth = 1.5; line.lineJoin = .round; line.lineCap = .round
+            area.fillColor = color.copy(alpha: 0.14)
             [area, line, track, arc, v, t, n].forEach(card.addSublayer)
             add(card)
             dials.append(Dial(arc: arc, value: v, note: n, line: line, area: area))
@@ -372,16 +395,19 @@ final class StatsTab: Tab {
         let hasBattery = Sampler.power().0 != nil
         (power, powerBar) = meter(row(2, hasBattery ? Icon.battery : Icon.clock, Palette.green), Palette.green)
 
-        _ = ui.sampler.sample(full: true)               // primes the counters that need two readings
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.tick() }
+        // Numbers are on screen with the first frame: this reading covers the time since the last one, and a
+        // second, sharper one follows a moment later.
+        tick()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.tick() }
     }
 
     override func tick() {
         let s = ui.sampler.sample(full: true)
         let v = [s.cpu, s.mem, s.gpu ?? 0]
         for (i, d) in dials.enumerated() {
-            spring(d.arc, "strokeEnd", to: max(v[i], 0.004), stiffness: 90, damping: 16)
+            spring(d.arc, "strokeEnd", to: max(v[i], 0.004), stiffness: 120, damping: 18)
             d.value.text = i == 2 && s.gpu == nil ? "–" : "\(Int((v[i] * 100).rounded()))%"
+            if Self.history[i].isEmpty { Self.history[i] = [Float](repeating: Float(v[i]), count: Self.points - 1) }
             Self.history[i].append(Float(v[i]))
             if Self.history[i].count > Self.points { Self.history[i].removeFirst() }
             graph(d, Self.history[i])
@@ -404,10 +430,13 @@ final class StatsTab: Tab {
     private func graph(_ d: Dial, _ h: [Float]) {
         guard h.count > 1 else { return }
         let p = CGMutablePath(), dx = 122 / CGFloat(Self.points - 1), x0 = 122 - CGFloat(h.count - 1) * dx
-        for (i, v) in h.enumerated() {
-            let q = CGPoint(x: x0 + CGFloat(i) * dx, y: 31 - CGFloat(min(v, 1)) * 28)
-            i == 0 ? p.move(to: q) : p.addLine(to: q)
+        var last = CGPoint.zero
+        for (i, v) in h.enumerated() {            // rounded through the midpoints, so the line flows
+            let q = CGPoint(x: x0 + CGFloat(i) * dx, y: 30 - CGFloat(min(v, 1)) * 26)
+            if i == 0 { p.move(to: q) } else { p.addQuadCurve(to: CGPoint(x: (last.x + q.x) / 2, y: (last.y + q.y) / 2), control: last) }
+            last = q
         }
+        p.addLine(to: last)
         d.line.path = p
         let a = p.mutableCopy()!
         a.addLine(to: CGPoint(x: 122, y: 34)); a.addLine(to: CGPoint(x: x0, y: 34)); a.closeSubpath()
@@ -494,8 +523,10 @@ final class ToolsTab: Tab {
             tiles.append(b); icons.append(s); subs.append(sub)
         }
         reload()
-        Child.helper(["--dark"]) { [weak self] in Self.dark = $0.hasPrefix("1"); self?.reload() }
-        Child.helper(["--mic"]) { [weak self] in Self.setMic($0); self?.reload() }
+        afterFrame { [weak self] in
+            Child.helper(["--dark"]) { Self.dark = $0.hasPrefix("1"); self?.reload() }
+            Child.helper(["--mic"]) { Self.setMic($0); self?.reload() }
+        }
     }
     private static func setMic(_ s: String) { mic = s.hasPrefix("none") ? nil : s.hasPrefix("1") }
 
@@ -572,7 +603,7 @@ final class SettingsTab: Tab {
         mem = makeText("", size: 11, color: Palette.tertiary, frame: CGRect(x: 22, y: 124, width: 556, height: 14), digits: true)
         add(mem)
         reload(); tick()
-        Child.helper(["--login"]) { [weak self] in Self.login = $0.hasPrefix("1"); self?.reload() }
+        afterFrame { [weak self] in Child.helper(["--login"]) { Self.login = $0.hasPrefix("1"); self?.reload() } }
     }
 
     private func toggle(_ col: Int, _ row: Int, _ s: String, _ get: @escaping () -> Bool, _ flip: @escaping () -> Void) {
