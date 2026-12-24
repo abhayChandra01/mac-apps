@@ -25,6 +25,8 @@ A small, fast file manager for Mac. Native Swift and AppKit, with no web view an
 | Folder sizes | ⇧⌘J |
 | Recent | Everything changed in the last week, from the sidebar |
 | Archives and pictures | Compress, extract, convert, resize and combine into a PDF from the right-click menu |
+| Trackpad and mouse | Swipe sideways with two fingers to go back and forward, pinch to resize grid icons. A mouse's back and forward buttons work too |
+| Drag and drop | Files travel as a card, folders open when you hold over them, and a pane lights up when the drop will land in it |
 
 Finder habits carry over: Space for Quick Look, Return to rename, ⌘↑ and ⌘↓ to move between folders, tags, and ⌘⌫ for Trash. Cut and paste with ⌘X and ⌘V moves files.
 
