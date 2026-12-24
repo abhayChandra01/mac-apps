@@ -3,7 +3,7 @@ on:
   push:
     paths: ['Islet/**', '.github/workflows/islet.yml']
 permissions:
-  contents: write
+  contents: read
 concurrency:
   group: islet-${{ github.ref }}
   cancel-in-progress: true
@@ -11,8 +11,6 @@ jobs:
   build:
     runs-on: xcode-27
     timeout-minutes: 8
-    env:
-      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
       - name: Build and test
@@ -20,9 +18,12 @@ jobs:
         run: |
           mkdir -p ../out; exec > >(tee ../out/log.txt) 2>&1
           ARCHS=arm64 ./build.sh && DEEP=1 ./tests/run.sh ../out
-      - name: Upload results
+      - name: Pack the app
         if: always()
-        run: |
-          (cd Islet/build && [ -d Islet.app ] && ditto -c -k --keepParent Islet.app ../../out/Islet.zip) || true
-          gh release delete islet-ci -y --cleanup-tag || true
-          gh release create islet-ci out/* --prerelease --title "Islet test run" --notes "Automatic test output for $GITHUB_SHA" --target "$GITHUB_SHA"
+        run: '[ ! -d Islet/build/Islet.app ] || ditto -c -k --keepParent Islet/build/Islet.app out/Islet.zip'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: islet
+          path: out
+          retention-days: 7

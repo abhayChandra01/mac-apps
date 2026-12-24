@@ -489,7 +489,7 @@ final class ToolsTab: Tab {
             b.addSublayer(makeText(t.1, size: 12, weight: .semibold, frame: CGRect(x: 44, y: 16, width: 90, height: 16)))
             let sub = makeText(t.2, size: 10, color: Palette.secondary, frame: CGRect(x: 44, y: 33, width: 90, height: 14))
             b.addSublayer(sub)
-            b.onHover = { [unowned s] h in if h { draw(s) } }
+            b.onHover = { [unowned s] h in if h { drawOn(s) } }
             add(b)
             tiles.append(b); icons.append(s); subs.append(sub)
         }

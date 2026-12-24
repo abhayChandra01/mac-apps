@@ -178,7 +178,7 @@ func enter(_ layers: [CALayer], dx: CGFloat = 0, dy: CGFloat = 12, delay: Double
 }
 
 /// "Draws" an icon's strokes on.
-func draw(_ s: Shape, delay: Double = 0) { ease(s, "strokeEnd", to: 1, from: 0, 0.45, delay: delay, curve: .easeInEaseOut) }
+func drawOn(_ s: Shape, delay: Double = 0) { ease(s, "strokeEnd", to: 1, from: 0, 0.45, delay: delay, curve: .easeInEaseOut) }
 
 // MARK: controls
 

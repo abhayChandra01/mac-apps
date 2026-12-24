@@ -41,13 +41,13 @@ static NSData *scale(NSData *src, unsigned *tint) {
     CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     double w = CGImageGetWidth(i), h = CGImageGetHeight(i), k = SIDE / MIN(w, h);
     NSMutableData *d = [NSMutableData dataWithLength:SIDE * SIDE * 4];
-    CGContextRef c = CGBitmapContextCreate(d.mutableBytes, SIDE, SIDE, 8, SIDE * 4, cs, kCGImageAlphaPremultipliedLast);
+    CGContextRef c = CGBitmapContextCreate(d.mutableBytes, SIDE, SIDE, 8, SIDE * 4, cs, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
     CGContextSetInterpolationQuality(c, kCGInterpolationHigh);
     CGContextDrawImage(c, CGRectMake((SIDE - w * k) / 2, (SIDE - h * k) / 2, w * k, h * k), i);
     CGContextRelease(c);
     // Tint: the most colourful of 8x8 averages, lifted so it reads on black.
     unsigned char t[8 * 8 * 4] = {0};
-    c = CGBitmapContextCreate(t, 8, 8, 8, 32, cs, kCGImageAlphaPremultipliedLast);
+    c = CGBitmapContextCreate(t, 8, 8, 8, 32, cs, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
     CGContextSetInterpolationQuality(c, kCGInterpolationHigh);
     CGContextDrawImage(c, CGRectMake(0, 0, 8, 8), i);
     CGContextRelease(c); CGColorSpaceRelease(cs); CGImageRelease(i);

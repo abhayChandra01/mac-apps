@@ -277,7 +277,7 @@ final class NotchView: NSView, NSDraggingSource {
         if let p = tabPill, i < tabButtons.count {
             spring(p, "position", to: NSValue(point: tabButtons[i].0.position), from: dir == 0 ? NSValue(point: tabButtons[i].0.position) : nil, stiffness: 380, damping: 28)
         }
-        draw(tabButtons[i].1, delay: dir == 0 ? 0.08 : 0)
+        drawOn(tabButtons[i].1, delay: dir == 0 ? 0.08 : 0)
         let t = Tab.make(i, self)
         t.layer.frame = CGRect(x: 0, y: notch.height, width: openSize.width, height: Self.contentHeight)
         clip.insertSublayer(t.layer, at: 0)
