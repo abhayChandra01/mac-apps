@@ -7,7 +7,22 @@ import AppKit
     static var w: BrowserWindow { BrowserWindow.all.last! }
     static var pane: PaneView { w.root.active }
 
-    static func start() { Task { @MainActor in await run(); print("driver done"); exit(0) } }
+    static func start() {
+        print(String(format: "launch: window up %.0f ms after the process started", sinceLaunch()))
+        Task { @MainActor in
+            while pane.items.entries.isEmpty { await wait(0.002) }
+            print(String(format: "launch: first folder listed after %.0f ms", sinceLaunch()))
+            await run(); print("driver done"); exit(0)
+        }
+    }
+    static func sinceLaunch() -> Double {
+        var info = kinfo_proc(), size = MemoryLayout<kinfo_proc>.stride
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
+        sysctl(&mib, 4, &info, &size, nil, 0)
+        let t = info.kp_proc.p_starttime
+        return (Date().timeIntervalSince1970 - Double(t.tv_sec) - Double(t.tv_usec) / 1e6) * 1000
+    }
+    static func ms(_ since: UInt64) -> Double { Double(DispatchTime.now().uptimeNanoseconds - since) / 1e6 }
     static func wait(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64(s * 1e9)) }
     static func shot(_ name: String, delay: Double = 0.8) async {
         await wait(delay)
@@ -95,6 +110,7 @@ import AppKit
         await shot("02-selected")
         pane.navigate(home + "/Pictures"); pane.setLook(.grid)
         await shot("03-grid", delay: 2.5)
+        pick("Fjord.jpg", "Lavender.jpg"); await shot("03b-grid-selected", delay: 0.5); pane.items.deselect()
         pane.navigate(home); await shot("04-home-grid")
         w.toggleInspector(nil); pane.navigate(home + "/Pictures")
         await wait(0.6)
@@ -189,12 +205,15 @@ import AppKit
         await mouse(from, into, middle: { await full("19-dragging") }); await wait(1.2)
         check(Paths.exists(docs + "/Travel/Logo.svg") && !Paths.exists(docs + "/Logo.svg"), "dragging a file onto a folder moves it")
         Ops.shared.undo(); await wait(0.9)
-        let crumb = w.root.sidebar
-        _ = crumb
+        pick("Logo.svg", "Notes.md", "schema.sql"); await wait(0.3)
+        await mouse(row("Notes.md"), row("Taxes"), middle: { await full("25-dragging-many") }); await wait(1.2)
+        check(Paths.exists(docs + "/Taxes/Notes.md") && Paths.exists(docs + "/Taxes/schema.sql"), "dragging three files moves all of them")
+        Ops.shared.undo(); await wait(0.9)
+        check(Paths.exists(docs + "/Notes.md") && Paths.exists(docs + "/Logo.svg"), "undo brings all three back")
         w.root.openBeside(home + "/Pictures"); await wait(1)
         w.root.focusOther(); await wait(0.3)
         let r2 = w.root.panes[1].items
-        await mouse(row("Notes.md"), screen(r2, 120, r2.bounds.maxY - 60)); await wait(1.2)
+        await mouse(row("Notes.md"), screen(r2, 120, r2.bounds.maxY - 60), middle: { await full("26-drop-zone") }); await wait(1.2)
         check(Paths.exists(home + "/Pictures/Notes.md"), "dragging to the other pane moves it")
         Ops.shared.undo(); await wait(0.9)
         w.root.closeSplit(); await wait(0.5)
@@ -217,6 +236,15 @@ import AppKit
 
         // Speed and memory with a very large folder.
         let big = home + "/Big"
+        for _ in 0..<2 {
+            let a = DispatchTime.now().uptimeNanoseconds
+            let raw = (try? Scan.list(big, hidden: false)) ?? []
+            let read = ms(a), b = DispatchTime.now().uptimeNanoseconds
+            let byName = Sorter.sort(raw, by: SortOrder())
+            let name = ms(b), c = DispatchTime.now().uptimeNanoseconds
+            _ = Sorter.sort(raw, by: SortOrder(key: .kind))
+            print(String(format: "50,000 files: read %.0f ms, sort by name %.0f ms, sort by kind %.0f ms (%d)", read, name, ms(c), byName.count))
+        }
         let t0 = DispatchTime.now().uptimeNanoseconds
         pane.navigate(big)
         while pane.items.entries.count < 1000 || pane.items.folder != big { await wait(0.002) }
@@ -232,6 +260,18 @@ import AppKit
             worst = max(worst, ms); total += ms
         }
         print(String(format: "scroll step: average %.2f ms, worst %.2f ms, %@", total / 300, worst, memory()))
+        await shot("24-scrolled", delay: 0.4)
+        // Whole screens at a time, as a hard flick does.
+        var flick = 0.0, flickWorst = 0.0
+        for i in 0..<60 {
+            let a = DispatchTime.now().uptimeNanoseconds
+            pane.items.scroll(NSPoint(x: 0, y: 30_000 + CGFloat(i) * 700))
+            pane.items.tile()
+            CATransaction.flush()
+            let t = ms(a)
+            flick += t; flickWorst = max(flickWorst, t)
+        }
+        print(String(format: "full page redraw: average %.2f ms, worst %.2f ms", flick / 60, flickWorst))
         pane.navigate(docs); await wait(2.5)
         print("after leaving big folder \(memory())")
         w.window!.close(); await wait(1.5)

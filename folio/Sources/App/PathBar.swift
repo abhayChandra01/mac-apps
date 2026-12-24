@@ -27,7 +27,7 @@ final class Crumb: Box {
     override func applyTheme() { needsLayout = true }
     override func layout() {
         super.layout()
-        layer?.backgroundColor = dropping ? T.select : hovering && !isLast ? T.hover : nil
+        setFill(dropping ? T.select : hovering && !isLast ? T.hover : nil, soft: !hovering && !dropping)
         label.set(text, font, isLast || hovering ? T.text : T.second, width: bounds.width - 8, scale: scale)
         label.place((bounds.width - label.bounds.width) / 2, (bounds.height - label.bounds.height) / 2)
     }

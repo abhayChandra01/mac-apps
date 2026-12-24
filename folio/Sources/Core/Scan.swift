@@ -68,7 +68,8 @@ enum Scan {
     }
 
     static func entry(_ raw: Raw, parent: String) -> Entry {
-        let name = String(cString: raw.name)
+        let utf8 = UnsafeBufferPointer(start: UnsafeRawPointer(raw.name).assumingMemoryBound(to: UInt8.self), count: strlen(raw.name))
+        let name = String(decoding: utf8, as: UTF8.self)
         var bits: UInt8 = 0
         if raw.type == 2 { bits |= Entry.dir }
         if raw.type == 5 {
@@ -77,7 +78,7 @@ enum Scan {
         }
         if raw.name.pointee == 46 || raw.flags & 0x8000 != 0 { bits |= Entry.hidden }
         if raw.flags & 0x4000_0000 != 0 { bits |= Entry.cloudOnly }
-        let ext = Paths.ext(name)
+        let ext = Paths.ext(bytes: utf8)
         if bits & Entry.dir != 0 && Kind.packageExts.contains(ext) { bits |= Entry.package }
         let isFolder = bits & (Entry.dir | Entry.package) == Entry.dir
         return Entry(name: name, parent: parent, size: bits & Entry.dir != 0 ? -1 : raw.size, modified: raw.modified,

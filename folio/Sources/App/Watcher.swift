@@ -44,13 +44,13 @@ final class Watcher {
     static func release() { DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { _ = malloc_zone_pressure_relief(nil, 0) } }
 }
 
-/// Folder sizes, measured in the background two at a time and remembered until the folder changes.
+/// Folder sizes, measured in the background three at a time and remembered until the folder changes.
 @MainActor final class Sizes {
     static let shared = Sizes()
     private(set) var known: [String: Int64] = [:]
     private let queue: OperationQueue = {
         let q = OperationQueue()
-        q.maxConcurrentOperationCount = 2
+        q.maxConcurrentOperationCount = 3
         q.qualityOfService = .utility
         return q
     }()

@@ -32,7 +32,7 @@ final class TabPill: Box {
     override func applyTheme() { needsLayout = true }
     override func layout() {
         super.layout()
-        layer?.backgroundColor = dropping ? T.select : alone ? nil : on ? T.sheet : hovering ? T.hover : nil
+        setFill(dropping ? T.select : alone ? nil : on ? T.sheet : hovering ? T.hover : nil, soft: !hovering && !dropping, time: 0.14)
         layer?.shadowOpacity = on && !alone ? (T.dark ? 0.2 : 0.07) : 0
         layer?.shadowColor = CGColor(gray: 0, alpha: 1)
         layer?.shadowRadius = 2.5
@@ -92,14 +92,27 @@ final class TabStrip: Box {
     }
     required init?(coder: NSCoder) { fatalError() }
 
+    /// Which tab a click on its close button is about to remove.
+    private var closing: Int?
+
     func update(_ paths: [String], current: Int) {
-        let grew = paths.count > pills.count && !pills.isEmpty
+        let before = pills.map { ($0, $0.frame.minX) }, had = pills.count
+        var added: TabPill?
+        // One tab fewer: take out the one that closed, so its neighbors slide over to fill the gap.
+        if paths.count == had - 1 {
+            let i = min(closing ?? self.current, had - 1)
+            pills.remove(at: i).removeFromSuperview()
+        }
+        closing = nil
         while pills.count > paths.count { pills.removeLast().removeFromSuperview() }
         while pills.count < paths.count {
             let p = TabPill()
             p.strip = self
-            p.close.action = { [weak self, weak p] in if let self, let p, let i = self.pills.firstIndex(where: { $0 === p }) { self.onClose?(i) } }
-            pills.append(p)
+            p.close.action = { [weak self, weak p] in
+                if let self, let p, let i = self.pills.firstIndex(where: { $0 === p }) { self.closing = i; self.onClose?(i) }
+            }
+            // A new tab opens right after the one in front.
+            if paths.count == had + 1 && had > 0 { pills.insert(p, at: min(self.current + 1, pills.count)); added = p } else { pills.append(p) }
             addSubview(p)
         }
         self.current = current
@@ -110,9 +123,13 @@ final class TabStrip: Box {
             p.alone = paths.count == 1
         }
         arrange(animated: false)
-        if grew, pills.indices.contains(current) {
-            Motion.fade(pills[current].layer, from: 0, to: 1, 0.16)
-            Motion.scale(pills[current].layer, from: 0.85)
+        if pills.count != had && had > 0 && window != nil {
+            for (p, x) in before where p.superview != nil { Motion.slide(p.layer, from: CGPoint(x: x - p.frame.minX, y: 0)) }
+            Motion.slide(plus.layer, from: CGPoint(x: (pills.count > had ? -1 : 1) * min(60, tabWidth), y: 0))
+        }
+        if let added {
+            Motion.fade(added.layer, from: 0, to: 1, 0.18)
+            Motion.scale(added.layer, from: 0.82)
         }
     }
     func pick(_ p: TabPill) { if let i = pills.firstIndex(where: { $0 === p }) { onPick?(i) } }

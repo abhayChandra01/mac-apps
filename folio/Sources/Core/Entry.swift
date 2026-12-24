@@ -93,9 +93,27 @@ enum Paths {
 
     /// Lowercased extension without the dot. Dotfiles such as `.zshrc` have none.
     static func ext(_ name: String) -> String {
-        guard let i = name.lastIndex(of: "."), i != name.startIndex else { return "" }
-        let e = name[name.index(after: i)...]
-        return e.isEmpty || e.utf8.count > 14 || e.contains(" ") ? "" : e.lowercased()
+        var n = name
+        return n.withUTF8 { ext(bytes: $0) }
+    }
+
+    /// Works on the raw bytes, because this runs once for every file in a folder.
+    static func ext(bytes b: UnsafeBufferPointer<UInt8>) -> String {
+        var i = b.count - 1
+        while i > 0 && b[i] != 46 { i -= 1 }
+        guard i > 0 else { return "" }
+        let length = b.count - i - 1
+        guard length > 0, length <= 14 else { return "" }
+        var ascii = true
+        for k in (i + 1)..<b.count {
+            if b[k] == 32 { return "" }
+            if b[k] >= 128 { ascii = false }
+        }
+        if !ascii { return String(decoding: UnsafeBufferPointer(rebasing: b[(i + 1)...]), as: UTF8.self).lowercased() }
+        return withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 14) { t in
+            for k in 0..<length { let c = b[i + 1 + k]; t[k] = c &- 65 < 26 ? c | 32 : c }
+            return String(decoding: UnsafeBufferPointer(rebasing: t[0..<length]), as: UTF8.self)
+        }
     }
 
     /// "photo.final.png" becomes ("photo.final", ".png"). Folders keep dots in the stem.

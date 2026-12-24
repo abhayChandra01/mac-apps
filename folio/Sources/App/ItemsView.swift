@@ -10,6 +10,16 @@ import AppKit
     func itemsFocused(_ view: ItemsView)
     func itemsKey(_ view: ItemsView, _ event: NSEvent) -> Bool
     func itemsMeasured(_ entry: Entry) -> Int64?
+    /// A drag is over empty space, about to land in the folder itself.
+    func itemsDropHover(_ view: ItemsView, _ on: Bool)
+    /// A sideways swipe or a mouse's back and forward buttons. True when the host acted on it.
+    func itemsSwipe(_ view: ItemsView, back: Bool) -> Bool
+    func itemsZoom(_ view: ItemsView, _ size: Double)
+}
+extension ItemsHost {
+    func itemsDropHover(_ view: ItemsView, _ on: Bool) {}
+    func itemsSwipe(_ view: ItemsView, back: Bool) -> Bool { false }
+    func itemsZoom(_ view: ItemsView, _ size: Double) {}
 }
 
 /// Draws any number of files with only as many views as fit on screen.
@@ -36,6 +46,11 @@ final class ItemsView: Box, NSDraggingSource, NSTextFieldDelegate {
     private var editing: Entry?
     private var typed = "", typedAt = Date.distantPast
     private var largest: Int64 = 0
+    private var lifting = false, dropHover = false
+    /// Where files were just dropped, so they can fly from there to their rows.
+    private var arrival: (point: CGPoint, time: Date)?
+    private var swipeX: CGFloat = 0, swipeY: CGFloat = 0, swipeDone = true
+    private var zoomFrom = 0.0, zoom = 0.0
 
     init() {
         super.init()
@@ -113,6 +128,7 @@ final class ItemsView: Box, NSDraggingSource, NSTextFieldDelegate {
         fit()
         shown = 0..<0
         tile(force: true)
+        let landing = change == .live ? arrival.flatMap { Date().timeIntervalSince($0.time) < 5 ? $0.point : nil } : nil
         switch change {
         case .none: break
         case .live, .layout:
@@ -121,16 +137,23 @@ final class ItemsView: Box, NSDraggingSource, NSTextFieldDelegate {
                     let now = cell.frame
                     Motion.slide(cell.layer, from: change == .layout && old.size != now.size
                         ? CGPoint(x: old.midX - now.midX, y: old.midY - now.midY) : CGPoint(x: old.minX - now.minX, y: old.minY - now.minY))
+                } else if let from = landing {
+                    // Dropped files travel from the pointer to where they now live.
+                    let now = cell.frame
+                    Motion.fade(cell.layer, from: 0, to: 1, 0.12)
+                    Motion.slide(cell.layer, from: CGPoint(x: from.x - now.midX, y: from.y - now.midY))
+                    Motion.scale(cell.layer, from: 0.5, damping: 30)
                 } else {
                     Motion.fade(cell.layer, from: 0, to: 1, 0.2)
                     if before.count > 0 || entries.count == 1 { Motion.scale(cell.layer, from: change == .live ? 0.86 : 0.95) }
                 }
             }
+            if landing != nil && cells.keys.contains(where: { before[$0] == nil }) { arrival = nil }
         case .enter, .back:
-            Motion.fade(layer, from: 0, to: 1, 0.18)
+            Motion.fade(layer, from: 0, to: 1, 0.13)
             if let layer, !Motion.reduced {
-                let a = Motion.spring("transform.translation.x", stiffness: 520, damping: 40)
-                a.fromValue = change == .enter ? 18 : -18
+                let a = Motion.spring("transform.translation.x", stiffness: 640, damping: 44)
+                a.fromValue = change == .enter ? 14 : -14
                 a.toValue = 0
                 layer.add(a, forKey: "enter")
             }
@@ -186,7 +209,8 @@ final class ItemsView: Box, NSDraggingSource, NSTextFieldDelegate {
         let sel = selection.contains(i)
         let path = cut.isEmpty && openedPath == nil ? "" : entries[i].path
         return RowState(selected: sel, joinsAbove: sel && selection.contains(i - 1), joinsBelow: sel && selection.contains(i + 1),
-                        active: active, cut: cut.contains(path), hover: hover == i && !sel, dropTarget: dropIndex == i, opened: openedPath == path && !path.isEmpty)
+                        active: active, cut: cut.contains(path), hover: hover == i && !sel, dropTarget: dropIndex == i, opened: openedPath == path && !path.isEmpty,
+                        lifted: lifting && sel)
     }
 
     func repaint() { for i in shown where i < entries.count { cells[entries[i].path]?.set(state(i)) } }
@@ -361,6 +385,35 @@ final class ItemsView: Box, NSDraggingSource, NSTextFieldDelegate {
         }
     }
 
+    /// Two fingers sideways go back and forward, as in Safari. The folder changes once per swipe.
+    override func scrollWheel(with e: NSEvent) {
+        if e.phase == .began { swipeX = 0; swipeY = 0; swipeDone = !NSEvent.isSwipeTrackingFromScrollEventsEnabled }
+        if !swipeDone && e.hasPreciseScrollingDeltas && e.momentumPhase.isEmpty && (e.phase == .began || e.phase == .changed) {
+            swipeX += e.scrollingDeltaX
+            swipeY += e.scrollingDeltaY
+            if abs(swipeY) > 28 { swipeDone = true }
+            else if abs(swipeX) > 64 && abs(swipeX) > abs(swipeY) * 2.5 {
+                swipeDone = true
+                let right = e.isDirectionInvertedFromDevice ? swipeX > 0 : swipeX < 0
+                if host?.itemsSwipe(self, back: right) == true { return }
+            }
+        }
+        super.scrollWheel(with: e)
+    }
+    override func swipe(with e: NSEvent) { if e.deltaX != 0 { _ = host?.itemsSwipe(self, back: e.deltaX > 0) } }
+    override func otherMouseDown(with e: NSEvent) {
+        if e.buttonNumber == 3 || e.buttonNumber == 4 { _ = host?.itemsSwipe(self, back: e.buttonNumber == 3) } else { super.otherMouseDown(with: e) }
+    }
+    /// Pinch to resize grid icons.
+    override func magnify(with e: NSEvent) {
+        guard look == .grid else { return }
+        if e.phase == .began { zoomFrom = Prefs.gridSize; zoom = 0 }
+        if zoomFrom == 0 { zoomFrom = Prefs.gridSize }
+        zoom += Double(e.magnification)
+        let size = (max(40, min(168, zoomFrom * (1 + zoom))) / 8).rounded() * 8
+        if size != Prefs.gridSize { host?.itemsZoom(self, size) }
+    }
+
     override func menu(for e: NSEvent) -> NSMenu? {
         window?.makeFirstResponder(self)
         if let i = index(at: convert(e.locationInWindow, from: nil)) {
@@ -431,13 +484,19 @@ final class ItemsView: Box, NSDraggingSource, NSTextFieldDelegate {
     private func startDrag(_ e: NSEvent) {
         var items: [NSDraggingItem] = []
         let mouse = convert(e.locationInWindow, from: nil), card = look != .grid
+        let many = selection.count
+        // The file under the pointer leads; it carries the count when others ride along.
+        let lead = index(at: mouse).flatMap { selection.contains($0) ? $0 : nil } ?? selection.first { cells[entries[$0].path] != nil }
         for i in selection {
             let entry = entries[i]
             let item = NSDraggingItem(pasteboardWriter: entry.url as NSURL)
-            if let c = cells[entry.path] {
-                let (img, r) = c.dragImage(card: card)
+            if let c = cells[entry.path], !card || many == 1 || i == lead {
+                let (img, r) = c.dragImage(card: card, count: i == lead ? many : 1)
                 // A card hangs just below the pointer, clear of the row being aimed at.
                 item.setDraggingFrame(card ? CGRect(origin: CGPoint(x: mouse.x + 2, y: mouse.y + 4), size: r.size) : r.offsetBy(dx: c.frame.minX, dy: c.frame.minY), contents: img)
+            } else if card {
+                // In a list one card stands for the whole pile.
+                item.setDraggingFrame(CGRect(x: mouse.x + 2, y: mouse.y + 4, width: 1, height: 1), contents: nil)
             } else {
                 item.setDraggingFrame(rect(i), contents: nil)
             }
@@ -445,13 +504,17 @@ final class ItemsView: Box, NSDraggingSource, NSTextFieldDelegate {
         }
         guard !items.isEmpty else { return }
         let s = beginDraggingSession(with: items, event: e, source: self)
-        s.draggingFormation = .pile
+        s.draggingFormation = card ? .none : .pile
         s.animatesToStartingPositionsOnCancelOrFail = true
+        lifting = true
+        repaint()
     }
     func draggingSession(_ s: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
         context == .withinApplication ? [.copy, .move, .generic] : [.copy, .move, .link, .generic, .delete]
     }
     func draggingSession(_ s: NSDraggingSession, endedAt p: NSPoint, operation: NSDragOperation) {
+        lifting = false
+        repaint()
         // The Dock's Trash reports a delete and leaves the moving to us.
         if operation == .delete { NSApp.sendAction(#selector(PaneView.moveToTrash(_:)), to: nil, from: self) }
     }
@@ -467,7 +530,14 @@ final class ItemsView: Box, NSDraggingSource, NSTextFieldDelegate {
         var target: Int?
         if let i = index(at: p), entries[i].isFolder, !Drag.paths(info).contains(entries[i].path) { target = i }
         setDrop(target)
-        return Drag.operation(info, into: target.map { entries[$0].path } ?? folder)
+        let op = Drag.operation(info, into: target.map { entries[$0].path } ?? folder)
+        setDropHover(target == nil && op != [])
+        return op
+    }
+    private func setDropHover(_ on: Bool) {
+        guard on != dropHover else { return }
+        dropHover = on
+        host?.itemsDropHover(self, on)
     }
     private func setDrop(_ i: Int?) {
         guard i != dropIndex else { return }
@@ -486,15 +556,16 @@ final class ItemsView: Box, NSDraggingSource, NSTextFieldDelegate {
         }
         RunLoop.main.add(springTimer!, forMode: .eventTracking)
     }
-    override func draggingExited(_ i: NSDraggingInfo?) { setDrop(nil) }
-    override func draggingEnded(_ i: NSDraggingInfo) { setDrop(nil) }
+    override func draggingExited(_ i: NSDraggingInfo?) { setDrop(nil); setDropHover(false) }
+    override func draggingEnded(_ i: NSDraggingInfo) { setDrop(nil); setDropHover(false) }
     override func performDragOperation(_ info: NSDraggingInfo) -> Bool {
         let target = dropIndex.flatMap { $0 < entries.count ? entries[$0] : nil }
         let into = target?.path ?? folder
         let op = Drag.operation(info, into: into)
         setDrop(nil)
+        setDropHover(false)
         guard op != [], host?.itemsDrop(info, into: into, op) == true else { return false }
-        if let t = target { cells[t.path]?.gulp() }
+        if let t = target { cells[t.path]?.gulp() } else { arrival = (convert(info.draggingLocation, from: nil), Date()) }
         return true
     }
 

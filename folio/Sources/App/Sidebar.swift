@@ -73,7 +73,8 @@ final class PlaceRow: Box {
     override func applyTheme() { needsLayout = true }
     override func layout() {
         super.layout()
-        layer?.backgroundColor = dropping ? T.select : isOn ? T.selectIdle : hovering ? T.hover : nil
+        // The highlight for the current place is one shared pill that the sidebar slides from row to row.
+        setFill(dropping ? T.select : hovering && !isOn ? T.hover : nil, soft: !hovering && !dropping)
         let c = isOn ? T.accentText : T.dark ? CGColor(gray: 1, alpha: 0.6) : CGColor(gray: 0, alpha: 0.55)
         if let img = Sym.image(place.symbol, 12.5, .medium, c, scale: scale) {
             icon.contents = img
@@ -165,7 +166,7 @@ final class ShelfView: Box, NSDraggingSource {
         toolTip = "Drop files here to carry them to another folder"
     }
     required init?(coder: NSCoder) { fatalError() }
-    var tall: CGFloat { Shelf.shared.paths.isEmpty ? 40 : 86 }
+    var tall: CGFloat { Shelf.shared.paths.isEmpty ? 34 : 86 }
     @objc private func changed() {
         Motion.views(0.26) { superview?.needsLayout = true; superview?.layoutSubtreeIfNeeded() }
         needsLayout = true
@@ -176,7 +177,7 @@ final class ShelfView: Box, NSDraggingSource {
     override func layout() {
         super.layout()
         let paths = Shelf.shared.paths
-        layer?.backgroundColor = dropping ? T.select : T.hover
+        setFill(dropping ? T.select : paths.isEmpty ? (T.dark ? CGColor(gray: 1, alpha: 0.035) : CGColor(gray: 0, alpha: 0.028)) : T.hover, soft: true)
         clear.isHidden = paths.isEmpty
         title.isHidden = paths.isEmpty
         title.text = "Shelf  ·  \(paths.count)"
@@ -252,6 +253,7 @@ final class SidebarView: Box {
     private var locationsTitle = Label("Locations", Txt.tiny, { T.third })
     private var split = 0
     private var on = ""
+    private let pill = Quiet()
 
     init() {
         super.init()
@@ -260,6 +262,10 @@ final class SidebarView: Box {
         scroll.hasVerticalScroller = true
         scroll.scrollerStyle = .overlay
         scroll.autohidesScrollers = true
+        pill.cornerRadius = 7
+        pill.cornerCurve = .continuous
+        pill.opacity = 0
+        content.layer?.addSublayer(pill)
         addSubview(scroll)
         addSubview(shelf)
         let c = NotificationCenter.default, w = NSWorkspace.shared.notificationCenter
@@ -289,8 +295,22 @@ final class SidebarView: Box {
         needsLayout = true
     }
     func mark(_ path: String) {
+        let moved = path != on
         on = path
         for r in rows { r.isOn = r.place.path == path }
+        placePill(animated: moved)
+    }
+    override func applyTheme() { super.applyTheme(); pill.backgroundColor = T.selectIdle }
+    private func placePill(animated: Bool) {
+        guard let row = rows.first(where: { $0.isOn }) else {
+            if pill.opacity != 0 { pill.opacity = 0; if animated { Motion.fade(pill, from: 1, to: 0, 0.14) } }
+            return
+        }
+        let was = pill.frame, shown = pill.opacity != 0
+        pill.frame = row.frame
+        pill.opacity = 1
+        guard animated, window != nil, row.frame.height > 0 else { return }
+        if shown { Motion.slide(pill, from: CGPoint(x: 0, y: was.midY - row.frame.midY)) } else { Motion.fade(pill, from: 0, to: 1, 0.14) }
     }
     override func layout() {
         super.layout()
@@ -304,5 +324,6 @@ final class SidebarView: Box {
             y += 27
         }
         content.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(y + 4, scroll.bounds.height))
+        placePill(animated: false)
     }
 }

@@ -144,22 +144,42 @@ class Quiet: CALayer {
 }
 
 final class TextLayer: Quiet {
-    private var key = ""
+    private var text = "", font: NSFont?, color: CGColor?, width = 0, lines = 0, scale: CGFloat = 0, centered = false, cut = CTLineTruncationType.middle
     /// Sets the text and sizes the layer to fit. The origin is left alone.
+    /// `shared` is for words many rows repeat, such as "Folder": they are drawn once and reused.
     func set(_ s: String, _ font: NSFont, _ color: CGColor, width: CGFloat, lines: Int = 1, centered: Bool = false, scale: CGFloat,
-             truncate: CTLineTruncationType = .middle) {
-        let k = "\(s)|\(font.pointSize)|\(font.fontName)|\(Int(width))|\(lines)|\(scale)|\(color.components ?? [])"
-        if k == key { return }
-        key = k
-        guard let r = Txt.image(s, font, color, width: width, lines: lines, centered: centered, truncate: truncate, scale: scale) else {
-            contents = nil; bounds.size = .zero; return
-        }
+             truncate: CTLineTruncationType = .middle, shared: Bool = false) {
+        let w = Int(width)
+        if s == text, font === self.font || font.isEqual(self.font), w == self.width, lines == self.lines, scale == self.scale, centered == self.centered, truncate == cut,
+           let c = self.color, c === color || c == color { return }
+        text = s; self.font = font; self.color = color; self.width = w; self.lines = lines; self.scale = scale; self.centered = centered; cut = truncate
+        let r = shared ? TextCache.image(s, font, color, width: width, truncate: truncate, scale: scale)
+                       : Txt.image(s, font, color, width: width, lines: lines, centered: centered, truncate: truncate, scale: scale)
+        guard let r else { contents = nil; bounds.size = .zero; return }
         contentsScale = scale
         contents = r.image
         bounds.size = r.size
     }
     func place(_ x: CGFloat, _ y: CGFloat) { frame = CGRect(x: x.rounded(), y: y.rounded(), width: bounds.width, height: bounds.height) }
-    func clear() { key = ""; contents = nil; bounds.size = .zero }
+    func clear() { text = ""; font = nil; color = nil; contents = nil; bounds.size = .zero }
+}
+
+/// Short texts that repeat down a column. One bitmap serves every row that shows the same words.
+enum TextCache {
+    private struct Key: Hashable { var s: String, font: ObjectIdentifier, color: [CGFloat], width: Int, cut: UInt32, scale: CGFloat }
+    nonisolated(unsafe) private static var store: [Key: (image: CGImage, size: CGSize)] = [:]
+    nonisolated(unsafe) private static var bytes = 0
+    static func image(_ s: String, _ font: NSFont, _ color: CGColor, width: CGFloat, truncate: CTLineTruncationType, scale: CGFloat) -> (image: CGImage, size: CGSize)? {
+        let k = Key(s: s, font: ObjectIdentifier(font), color: color.components ?? [], width: Int(width), cut: truncate.rawValue, scale: scale)
+        if let hit = store[k] { return hit }
+        guard let r = Txt.image(s, font, color, width: width, truncate: truncate, scale: scale) else { return nil }
+        // Rows already on screen keep their bitmaps, so starting over is cheap.
+        if bytes > 1 << 20 { clear() }
+        bytes += r.image.bytesPerRow * r.image.height
+        store[k] = r
+        return r
+    }
+    static func clear() { store.removeAll(); bytes = 0 }
 }
 
 // MARK: Symbols
@@ -321,6 +341,24 @@ class Box: NSView, Themed {
     /// Shadows and colors set before the view had a window are applied again here.
     override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); if window != nil { applyTheme() } }
     var scale: CGFloat { window?.backingScaleFactor ?? 2 }
+
+    /// Changes the fill. With `soft`, the old color melts into the new one instead of switching.
+    func setFill(_ color: CGColor?, soft: Bool, time: CFTimeInterval = 0.18) {
+        guard let layer else { return }
+        let old = layer.backgroundColor
+        if old == color { return }
+        let seen = layer.presentation()?.backgroundColor ?? old
+        layer.backgroundColor = color
+        guard soft, !Motion.reduced, window != nil, let from = seen ?? color?.copy(alpha: 0), let to = color ?? seen?.copy(alpha: 0) else {
+            layer.removeAnimation(forKey: "fill"); return
+        }
+        let a = CABasicAnimation(keyPath: "backgroundColor")
+        a.fromValue = from
+        a.toValue = to
+        a.duration = time
+        a.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        layer.add(a, forKey: "fill")
+    }
 }
 
 /// A soft card: rounded, lifted by a faint shadow, no outline.
@@ -404,7 +442,8 @@ class SoftButton: Box {
     override func layout() { super.layout(); refresh() }
     func refresh() {
         let color = !enabled ? T.third : tint?() ?? (isOn ? T.accentText : T.dark ? CGColor(gray: 1, alpha: 0.72) : CGColor(gray: 0, alpha: 0.66))
-        layer?.backgroundColor = !enabled ? (idleFill == nil ? nil : T.field) : pressing ? T.press : isOn ? T.select : hovering ? T.hover : idleFill?()
+        // Hover arrives at once and leaves softly, so sweeping across a toolbar never flickers.
+        setFill(!enabled ? (idleFill == nil ? nil : T.field) : pressing ? T.press : isOn ? T.select : hovering ? T.hover : idleFill?(), soft: enabled && !pressing && !hovering)
         var x: CGFloat = 0
         var iw: CGFloat = 0
         if let symbol, let img = Sym.image(symbol, symbolSize, .medium, color, scale: scale) {

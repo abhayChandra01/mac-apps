@@ -1,7 +1,7 @@
 name: folio
 on:
   push:
-    branches: ['claude/project-thread-5228xj']
+    branches: ['claude/project-thread-5228xj', 'claude/project-thread-ditybu']
     paths: ['folio/**', '.github/workflows/folio.yml']
 permissions:
   contents: write

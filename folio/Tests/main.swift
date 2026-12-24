@@ -47,6 +47,31 @@ do {
     let list = [e("zeta.txt", 3), e("Élan.txt", 1), e("file10", 2), e("file2", 9), e("apps", folder: true), e("eagle", 4)]
     check(Sorter.sort(list, by: SortOrder()).map(\.name) == ["apps", "eagle", "Élan.txt", "file2", "file10", "zeta.txt"], "by name")
     check(Sorter.sort(list, by: SortOrder(key: .size, ascending: false)).map(\.name).prefix(3) == ["apps", "file2", "eagle"], "by size")
+    // Big folders are sorted on several cores and merged; the result must match a plain sort.
+    var big: [Entry] = []
+    var seed: UInt64 = 42
+    for i in 0..<20_000 {
+        seed = seed &* 6364136223846793005 &+ 1442695040888963407
+        big.append(e("\(["Scan", "img", "Ünder", "note"][Int(seed >> 60) % 4]) \(seed >> 40 % 5000).\(["jpg", "TXT", "pdf", ""][i % 4])", Int64(seed >> 50), folder: i % 9 == 0))
+    }
+    for order in [SortOrder(), SortOrder(key: .name, ascending: false), SortOrder(key: .size), SortOrder(key: .kind, ascending: false, foldersFirst: false), SortOrder(key: .modified, ascending: false)] {
+        let fast = Sorter.sort(big, by: order)
+        var ok = fast.count == big.count
+        for i in 1..<fast.count where ok {
+            let a = fast[i - 1], b = fast[i]
+            if order.foldersFirst && a.isFolder != b.isFolder { ok = a.isFolder; continue }
+            switch order.key {
+            case .name:
+                let c = Sorter.natural(a.name.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil), b.name.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil))
+                ok = order.ascending ? c <= 0 : c >= 0
+            case .size, .modified: ok = a.size == b.size || (a.size < b.size) == order.ascending
+            case .kind: ok = a.kind == b.kind || (a.kind.rawValue < b.kind.rawValue) == order.ascending
+            case .created: break
+            }
+        }
+        check(ok && Set(fast.map(\.name)).count == Set(big.map(\.name)).count, "big sort by \(order.key) \(order.ascending)")
+    }
+    check(Paths.ext("Photo.JPG") == "jpg" && Paths.ext(".zshrc") == "" && Paths.ext("a.b c") == "" && Paths.ext("x.") == "" && Paths.ext("noext") == "" && Paths.ext("a.tar.GZ") == "gz" && Paths.ext("v.ÉTÉ") == "été" && Paths.ext("a.averyveryverylongext") == "", "extensions")
     check(Paths.split("a.b.png", isDir: false) == ("a.b", ".png") && Paths.split("x.tar.gz", isDir: false) == ("x", ".tar.gz") && Paths.split(".zshrc", isDir: false) == (".zshrc", "") && Paths.split("v1.2", isDir: true) == ("v1.2", ""), "split")
     let d = dir("free"); file("free/a.txt"); file("free/a 2.txt"); file("free/a copy.txt")
     check(Paths.freeName("a.txt", in: d, isDir: false) == "a 3.txt" && Paths.freeName("a 2.txt", in: d, isDir: false) == "a 3.txt" && Paths.freeName("new", in: d, isDir: false) == "new", "free name")

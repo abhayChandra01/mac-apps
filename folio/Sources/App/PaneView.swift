@@ -39,6 +39,10 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
     private var recent = false
     private var failure: FSError?
     private(set) var focused = true
+    /// Softens the line where rows slide under the column titles.
+    private let edge = CAGradientLayer()
+    /// Lights up while a drag is about to land in this folder.
+    private let glow = Quiet()
 
     override init() {
         super.init()
@@ -53,6 +57,18 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
         for v in [backButton, forwardButton, pathBar, looks, more, header, scroll, empty, footer] as [NSView] { addSubview(v) }
         for v in [search, closeSearch, chips] as [NSView] { v.isHidden = true; addSubview(v) }
         NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
+        edge.actions = ["opacity": NSNull(), "colors": NSNull(), "bounds": NSNull(), "position": NSNull()]
+        edge.startPoint = CGPoint(x: 0.5, y: 0)
+        edge.endPoint = CGPoint(x: 0.5, y: 1)
+        edge.opacity = 0
+        edge.zPosition = 4
+        glow.cornerRadius = 9
+        glow.cornerCurve = .continuous
+        glow.borderWidth = 1.5
+        glow.opacity = 0
+        glow.zPosition = 5
+        layer?.addSublayer(edge)
+        layer?.addSublayer(glow)
         backButton.action = { [weak self] in self?.goBack(nil) }
         forwardButton.action = { [weak self] in self?.goForward(nil) }
         pathBar.go = { [weak self] in self?.navigate($0) }
@@ -108,10 +124,39 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
         map?.frame = body.insetBy(dx: 8, dy: 2)
         empty.frame = body
         footer.frame = CGRect(x: 0, y: bounds.height - foot, width: w, height: foot)
+        edge.frame = CGRect(x: 0, y: body.minY, width: w, height: 12)
+        glow.frame = body.insetBy(dx: 5, dy: 1)
         items.fit()
         items.tile()
+        fadeEdge()
     }
-    @objc private func scrolled() { items.tile() }
+    @objc private func scrolled() { items.tile(); fadeEdge() }
+    private func fadeEdge() {
+        let y = scroll.isHidden ? 0 : scroll.contentView.bounds.minY
+        let o = Float(max(0, min(1, y / 14)))
+        if edge.opacity != o { edge.opacity = o }
+    }
+    override func applyTheme() {
+        super.applyTheme()
+        edge.colors = [T.sheet, T.sheet.copy(alpha: 0) ?? T.sheet]
+        glow.backgroundColor = T.accent.withAlphaComponent(T.dark ? 0.1 : 0.06).cgColor
+        glow.borderColor = T.accent.withAlphaComponent(0.45).cgColor
+    }
+    func itemsDropHover(_ v: ItemsView, _ on: Bool) {
+        let o: Float = on ? 1 : 0
+        guard glow.opacity != o else { return }
+        glow.opacity = o
+        Motion.fade(glow, from: 1 - o, to: o, 0.16)
+    }
+    func itemsSwipe(_ v: ItemsView, back: Bool) -> Bool {
+        guard back ? !state.back.isEmpty : !state.forward.isEmpty else { return false }
+        if back { goBack(nil) } else { goForward(nil) }
+        return true
+    }
+    func itemsZoom(_ v: ItemsView, _ size: Double) {
+        Prefs.gridSize = size
+        root?.panes.forEach { $0.items.show($0.items.entries, change: .layout) }
+    }
 
     func setFocused(_ f: Bool, split: Bool) {
         focused = f

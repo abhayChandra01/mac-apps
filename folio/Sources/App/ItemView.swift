@@ -26,12 +26,14 @@ struct Columns {
 struct RowState: Equatable {
     var selected = false, joinsAbove = false, joinsBelow = false
     var active = true, cut = false, hover = false, dropTarget = false, opened = false
+    /// Being dragged right now, so the row steps back while its card follows the pointer.
+    var lifted = false
 }
 
 /// One file. Used by every layout, so switching layouts moves the same views to new places.
 final class ItemView: Box {
     private let bg = Quiet(), icon = Quiet(), name = TextLayer(), date = TextLayer(), size = TextLayer(), kind = TextLayer()
-    private let bar = Quiet(), chevron = Quiet()
+    private let bar = Quiet(), chevron = Quiet(), pill = Quiet()
     private var dots: [Quiet] = []
     private var request: QLThumbnailGenerator.Request?
     private var wanted = ""
@@ -46,8 +48,10 @@ final class ItemView: Box {
 
     init() {
         super.init()
-        for l in [bg, bar, icon, name, date, size, kind, chevron] { layer?.addSublayer(l) }
+        for l in [bg, bar, icon, pill, name, date, size, kind, chevron] { layer?.addSublayer(l) }
         bg.cornerCurve = .continuous
+        pill.cornerCurve = .continuous
+        pill.isHidden = true
         icon.contentsGravity = .resizeAspect
         icon.minificationFilter = .trilinear
         bar.cornerRadius = 1.25
@@ -73,7 +77,9 @@ final class ItemView: Box {
         guard s != state else { return }
         let was = state
         state = s
-        paint()
+        // In the grid a selected name turns white on its pill, so the text is drawn again.
+        if look == .grid && (s.selected != was.selected || s.active != was.active) { render() } else { paint() }
+        if s.lifted != was.lifted { Motion.fade(layer, from: s.lifted ? 1 : 0.4, to: s.lifted ? 0.4 : 1, 0.16) }
         if s.dropTarget != was.dropTarget {
             icon.transform = s.dropTarget ? CATransform3DMakeScale(1.14, 1.14, 1) : CATransform3DIdentity
             if !Motion.reduced {
@@ -101,6 +107,8 @@ final class ItemView: Box {
         state = RowState()
         icon.contents = nil
         icon.transform = CATransform3DIdentity
+        alphaValue = 1
+        pill.isHidden = true
         layer?.removeAllAnimations()
         icon.removeAllAnimations()
         name.clear(); date.clear(); size.clear(); kind.clear()
@@ -174,7 +182,7 @@ final class ItemView: Box {
         let dim = e.isHidden ? T.second : T.text
         if look == .grid {
             let w = bounds.width - 12
-            name.set(e.name, Txt.body, dim, width: w, lines: 2, centered: true, scale: scale)
+            name.set(e.name, Txt.body, state.selected && state.active ? CGColor(gray: 1, alpha: 1) : dim, width: w, lines: 2, centered: true, scale: scale)
             name.place((bounds.width - name.bounds.width) / 2, iconBox.maxY + 6)
             date.clear(); size.clear(); kind.clear()
             bar.isHidden = true
@@ -207,7 +215,7 @@ final class ItemView: Box {
 
     private func put(_ t: TextLayer, _ r: CGRect?, _ s: String, _ mid: CGFloat, _ cut: CTLineTruncationType = .end) {
         guard let r else { t.clear(); return }
-        t.set(s, Txt.small, T.second, width: r.width, scale: scale, truncate: cut)
+        t.set(s, Txt.small, T.second, width: r.width, scale: scale, truncate: cut, shared: true)
         t.place(r.minX, mid - t.bounds.height / 2)
     }
 
@@ -235,10 +243,19 @@ final class ItemView: Box {
     private func paint() {
         let s = state
         if look == .grid {
-            bg.frame = bounds.insetBy(dx: 2, dy: 1)
+            // The picture sits on a soft wash and the name on a pill, so a selection reads at a glance without a heavy block.
+            let pad = min(8, (bounds.width - iconSide) / 2 - 2)
+            bg.frame = iconBox.insetBy(dx: -pad, dy: -6)
             bg.cornerRadius = 10
             bg.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+            pill.isHidden = !s.selected
+            if s.selected {
+                pill.frame = name.frame.insetBy(dx: -6, dy: -1.5)
+                pill.cornerRadius = name.frame.height > 22 ? 8 : 6
+                pill.backgroundColor = s.active ? T.accent.cgColor : T.selectIdle
+            }
         } else {
+            pill.isHidden = true
             bg.frame = CGRect(x: 6, y: 0, width: bounds.width - 12, height: bounds.height)
             bg.cornerRadius = 7
             // Neighboring selected rows merge into one shape.
@@ -247,7 +264,10 @@ final class ItemView: Box {
             if !s.joinsBelow { m.formUnion([.layerMinXMaxYCorner, .layerMaxXMaxYCorner]) }
             bg.maskedCorners = m
         }
-        bg.backgroundColor = s.dropTarget ? T.accent.withAlphaComponent(T.dark ? 0.5 : 0.3).cgColor : s.selected ? (s.active ? T.select : T.selectIdle) : s.opened ? T.selectIdle : s.hover ? T.hover : nil
+        bg.backgroundColor = s.dropTarget ? T.accent.withAlphaComponent(T.dark ? 0.5 : 0.3).cgColor
+            : s.selected ? (s.active && look != .grid ? T.select : T.selectIdle) : s.opened ? T.selectIdle : s.hover ? T.hover : nil
+        let alpha: CGFloat = s.lifted ? 0.4 : 1
+        if alphaValue != alpha { alphaValue = alpha }
         bar.backgroundColor = T.accent.withAlphaComponent(T.dark ? 0.55 : 0.4).cgColor
         let o: Float = s.cut ? 0.4 : entry?.isHidden == true ? 0.7 : 1
         icon.opacity = o
@@ -269,7 +289,7 @@ final class ItemView: Box {
     var iconImage: CGImage? { icon.contents.map { $0 as! CGImage } }
 
     /// What follows the mouse. Rows become a small card, so the name stays readable over other rows.
-    func dragImage(card: Bool) -> (NSImage, CGRect) {
+    func dragImage(card: Bool, count: Int = 1) -> (NSImage, CGRect) {
         let body = iconFrame.union(name.frame).insetBy(dx: card ? -9 : 0, dy: card ? -5 : 0)
         let r = card ? body.insetBy(dx: -12, dy: -12) : body
         let img = NSImage(size: r.size, flipped: true) { [icon, name] _ in
@@ -277,9 +297,13 @@ final class ItemView: Box {
             if card {
                 ctx.saveGState()
                 ctx.setShadow(offset: CGSize(width: 0, height: -3), blur: 9, color: CGColor(gray: 0, alpha: 0.28))
-                ctx.setFillColor(T.raised)
-                ctx.addPath(CGPath(roundedRect: body.offsetBy(dx: -r.minX, dy: -r.minY), cornerWidth: 9, cornerHeight: 9, transform: nil))
-                ctx.fillPath()
+                // More cards peek out underneath when several files travel together.
+                for k in (count > 1 ? [2, 1, 0] : [0]) {
+                    let d = CGFloat(k) * 3.5
+                    ctx.setFillColor(k == 0 ? T.raised : T.raised.copy(alpha: 0.82) ?? T.raised)
+                    ctx.addPath(CGPath(roundedRect: body.offsetBy(dx: -r.minX + d, dy: -r.minY + d).insetBy(dx: d, dy: 0), cornerWidth: 9, cornerHeight: 9, transform: nil))
+                    ctx.fillPath()
+                }
                 ctx.restoreGState()
             }
             for l in [icon, name] as [CALayer] {
@@ -289,6 +313,19 @@ final class ItemView: Box {
                 ctx.translateBy(x: f.minX, y: f.maxY)
                 ctx.scaleBy(x: 1, y: -1)
                 ctx.draw(c as! CGImage, in: CGRect(origin: .zero, size: f.size))
+                ctx.restoreGState()
+            }
+            // How many files are riding along.
+            if count > 1, let t = Txt.image(count > 999 ? "999+" : "\(count)", .systemFont(ofSize: 10.5, weight: .bold), CGColor(gray: 1, alpha: 1), width: 60, scale: 2) {
+                let w = max(18, t.size.width + 10), b = body.offsetBy(dx: -r.minX, dy: -r.minY)
+                let dot = CGRect(x: min(r.width - w, b.maxX - w / 2 - 2), y: max(0, b.minY - 7), width: w, height: 18)
+                ctx.setFillColor(T.danger)
+                ctx.addPath(CGPath(roundedRect: dot, cornerWidth: 9, cornerHeight: 9, transform: nil))
+                ctx.fillPath()
+                ctx.saveGState()
+                ctx.translateBy(x: dot.midX - t.size.width / 2, y: dot.midY + t.size.height / 2)
+                ctx.scaleBy(x: 1, y: -1)
+                ctx.draw(t.image, in: CGRect(origin: .zero, size: t.size))
                 ctx.restoreGState()
             }
             return true

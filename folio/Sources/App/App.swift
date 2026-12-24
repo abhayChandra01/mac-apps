@@ -18,7 +18,7 @@ import UniformTypeIdentifiers
         NotificationCenter.default.addObserver(forName: NSColor.systemColorsDidChangeNotification, object: nil, queue: .main) { _ in MainActor.assumeIsolated { AppDelegate.retheme() } }
         // Under memory pressure, caches go first.
         let p = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
-        p.setEventHandler { MainActor.assumeIsolated { Thumbs.shared.trim(); Art.clear(); Sym.clear() } }
+        p.setEventHandler { MainActor.assumeIsolated { Thumbs.shared.trim(); Art.clear(); Sym.clear(); TextCache.clear() } }
         p.resume()
         watch.append(p)
         if BrowserWindow.all.isEmpty { BrowserWindow.restored().showWindow(nil) }
@@ -32,6 +32,7 @@ import UniformTypeIdentifiers
         T = Theme.resolve()
         Art.clear()
         Sym.clear()
+        TextCache.clear()
         BrowserWindow.all.forEach { $0.root.refreshTheme() }
     }
 

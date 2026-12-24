@@ -272,6 +272,7 @@ final class ColumnsView: Box, ItemsHost {
     func itemsDrop(_ i: NSDraggingInfo, into f: String, _ op: NSDragOperation) -> Bool { pane?.itemsDrop(i, into: f, op) ?? false }
     func itemsSpring(_ v: ItemsView, _ e: Entry) { if let i = v.entries.firstIndex(where: { $0.path == e.path }) { v.select(IndexSet(integer: i), lead: i) } }
     func itemsMeasured(_ e: Entry) -> Int64? { nil }
+    func itemsSwipe(_ v: ItemsView, back: Bool) -> Bool { false }
 }
 
 /// What is taking up space: every item as a tile sized by its bytes.
