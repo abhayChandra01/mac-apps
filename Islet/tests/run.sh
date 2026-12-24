@@ -7,8 +7,8 @@ player() { mkdir -p $T/Player.app/Contents/MacOS; swiftc -O tests/player.swift -
   codesign -f -s - $T/Player.app 2>/dev/null; }
 swiftc -O tests/drive.swift -o $T/drive & player & wait
 D=$T/drive; A=build/Islet.app/Contents/MacOS/Islet; H=build/Islet.app/Contents/MacOS/IsletHelper
-for m in --dark --mic --login; do echo "HELPERMODE $m $($H $m)"; done
 ok() { if eval "$2" >/dev/null 2>&1; then echo "PASS $1"; else echo "FAIL $1"; fi; }
+for m in dark mic; do a=$($H --$m); b=$($H --$m toggle); c=$($H --$m toggle); ok "$m switches on and back ($a $b $c)" "[ $a$b$c = 010 -o $a$b$c = 101 ]"; done
 kb() { footprint -f bytes "$1" 2>/dev/null | awk '/phys_footprint:/{print int($2/1024); exit}'; }
 mem() { sleep "${2:-0.4}"; local h=$(pgrep -f nowplaying.dylib | head -1); echo "MEM $1 app=$(kb $P)KB helper=$([ -n "$h" ] && kb $h || echo 0)KB"; }
 W=1024

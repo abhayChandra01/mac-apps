@@ -24,6 +24,8 @@ Swipe sideways to change tabs. On a Mac without a notch, Islet draws one. Needs 
 | Idle | 10.2 MB | 8.0 MB |
 | After opening every tab | 12.4 MB | 8.7 MB |
 
+The end-to-end test, which also copies, drags and plays music for two minutes, ends at 9.9 MB (14.0 MB for the first version).
+
 What was tried, one after the other:
 
 | # | Change | Effect | Kept |

@@ -16,13 +16,10 @@ jobs:
       - name: Build and test
         working-directory: Islet
         timeout-minutes: 5
-        env:
-          MESSAGE: ${{ github.event.head_commit.message }}
         run: |
           mkdir -p ../out; exec > >(tee ../out/log.txt) 2>&1
           ./build.sh
           ./tests/run.sh ../out
-          true
       - name: Pack the app
         if: always()
         run: '[ ! -d Islet/build/Islet.app ] || ditto -c -k --keepParent Islet/build/Islet.app out/Islet.zip'
@@ -30,7 +27,7 @@ jobs:
         if: always()
         run: |
           cd out; for f in *.png; do [ -f "$f" ] && sips -s format jpeg -s formatOptions 80 "$f" --out "${f%.png}.jpg" >/dev/null; done
-          echo "@@RESULTS"; tar czf - *.jpg *.log deep.txt 2>/dev/null | base64 -b 4000; echo; echo "@@END"; echo "@@APP"; base64 -b 4000 Islet.zip; echo; echo "@@APPEND"; lipo -archs ../Islet/build/Islet.app/Contents/MacOS/Islet; shasum -a 256 Islet.zip
+          echo "@@RESULTS"; tar czf - *.jpg *.log deep.txt 2>/dev/null | base64 -b 4000; echo; echo "@@END"; echo "@@APP"; base64 -b 4000 -i Islet.zip; echo; echo "@@APPEND"; lipo -archs ../Islet/build/Islet.app/Contents/MacOS/Islet; shasum -a 256 Islet.zip
       - uses: actions/upload-artifact@v4
         if: always()
         with:
