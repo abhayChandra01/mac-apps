@@ -78,9 +78,11 @@ static NSString *clean(id s) {
     return [[s componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"\t\n\r"]] componentsJoinedByString:@" "];
 }
 
+static void refresh(void);
+
 static void publish(NSDictionary *info, bool playing, NSString *bundle) {
     static unsigned tint = 0xffffff;
-    static NSString *lastTrack;
+    static NSString *lastTrack, *waitingFor;
     #define K(x) info[@"kMRMediaRemoteNowPlayingInfo" x]
     NSString *title = clean(K("Title"));
     if (!title.length) { info = nil; playing = false; bundle = @""; }
@@ -93,9 +95,14 @@ static void publish(NSDictionary *info, bool playing, NSString *bundle) {
         bytes = pixels.length;
         lastArt = fingerprint(art);
     } else if (!art.length && ![track isEqual:lastTrack]) {
-        bytes = 0; lastArt = 0; tint = 0xffffff;
+        // Artwork usually trails the title. Keep the old cover for a moment instead of flashing an empty one.
+        if ([track isEqual:waitingFor] || !title.length) { bytes = 0; lastArt = 0; tint = 0xffffff; waitingFor = nil; }
+        else {
+            waitingFor = track;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 900 * NSEC_PER_MSEC), q, ^{ refresh(); });
+        }
     }
-    lastTrack = track;
+    if (bytes != -1 || art.length) { lastTrack = track; waitingFor = nil; }
     double rate = [K("PlaybackRate") doubleValue], elapsed = [K("ElapsedTime") doubleValue];
     NSDate *stamp = K("Timestamp");
     if (playing && rate == 0) rate = 1;

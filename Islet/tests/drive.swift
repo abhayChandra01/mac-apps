@@ -23,9 +23,9 @@ while !a.isEmpty {
         glide(CGPoint(x: n(), y: n()), steps: 10); usleep(200_000); post(.leftMouseDown, at); usleep(200_000)
         glide(CGPoint(x: n(), y: n()), .leftMouseDragged, steps: 50); usleep(600_000)
         glide(CGPoint(x: n(), y: n()), .leftMouseDragged, steps: 15); usleep(500_000); post(.leftMouseUp, at)
-    case "copy":             // like Cmd-C on files in Finder; takes the remaining arguments
-        NSPasteboard.general.clearContents()
-        print("copied", NSPasteboard.general.writeObjects(a.map { URL(fileURLWithPath: $0) as NSURL })); a = []; sleep(1)
+    case "cmd":              // Command + a key, by virtual key code
+        let k = CGKeyCode(n())
+        for d in [true, false] { let e = CGEvent(keyboardEventSource: nil, virtualKey: k, keyDown: d)!; e.flags = .maskCommand; e.post(tap: .cghidEventTap); usleep(60000) }
     case "scroll":
         let d = Int32(n())
         for _ in 0..<8 { CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: d, wheel3: 0)!.post(tap: .cghidEventTap); usleep(16000) }

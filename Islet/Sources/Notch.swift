@@ -573,11 +573,7 @@ final class NotchView: NSView, NSDraggingSource {
 
     /// A file drag that starts anywhere makes the notch reach down with a drop target, so nobody has to
     /// aim at the screen edge (where macOS opens Mission Control). Costs nothing until a mouse button drags.
-    #if LAZYDRAG
-    private lazy var dragCount = NSPasteboard(name: .drag).changeCount
-    #else
     private var dragCount = NSPasteboard(name: .drag).changeCount
-    #endif
     private var dragCheck = 0.0, hinting = false
     private var monitor: Any?
 

@@ -22,7 +22,7 @@ jobs:
           mkdir -p ../out; exec > >(tee ../out/log.txt) 2>&1
           ARCHS=${ARCHS:-arm64} ./build.sh
           ./tests/run.sh ../out
-          case "$MESSAGE" in *"[bench]"*) ./tests/bench.sh final "" late-release "-D NOLAUNCHRELIEF" lazy-drag "-D LAZYDRAG";; esac
+          true
       - name: Pack the app
         if: always()
         run: '[ ! -d Islet/build/Islet.app ] || ditto -c -k --keepParent Islet/build/Islet.app out/Islet.zip'

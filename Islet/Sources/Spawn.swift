@@ -36,7 +36,10 @@ final class Child {
         var argv: [UnsafeMutablePointer<CChar>?] = ([path] + args).map { strdup($0) }
         argv.append(nil)
         defer { argv.forEach { free($0) } }
+        // The long-lived reader gets the compact allocator too (see main.swift).
+        if wantsInput { setenv("MallocSpaceEfficient", "1", 1) }
         let rc = posix_spawn(&pid, path, &fa, &attr, argv, environ)
+        if wantsInput { unsetenv("MallocSpaceEfficient") }
         close(out[1])
         if wantsInput { close(inp[0]) }
         guard rc == 0 else { close(out[0]); if wantsInput { close(inp[1]) }; pid = 0; return false }

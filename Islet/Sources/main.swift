@@ -10,6 +10,7 @@ if getenv("MallocSpaceEfficient") == nil {
     var pid = pid_t(0)
     posix_spawn(&pid, Child.me, nil, &attr, CommandLine.unsafeArgv, environ)
 }
+unsetenv("MallocSpaceEfficient")          // apps opened from here should keep their own defaults
 
 final class App: NSObject, NSApplicationDelegate {
     let panel = NotchPanel(), view = NotchView()
@@ -19,10 +20,6 @@ final class App: NSObject, NSApplicationDelegate {
         panel.orderFrontRegardless()
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [view] _ in view.arrange() }
         NowPlaying.shared.begin()
-        #if !NOLAUNCHRELIEF
-        // Hand back what start-up scribbled on.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { malloc_zone_pressure_relief(nil, 0) }
-        #endif
         #if BENCH
         bench(view)
         #endif

@@ -17,8 +17,7 @@ X0=$((W/2-300)); tab() { $D click $((X0+34+34*$1)) 16 sleep 0.75; }
 rm -rf ~/Library/Application\ Support/Islet; defaults delete app.islet.Islet 2>/dev/null
 $D move 200 500
 W=$(osascript -e 'tell application "Finder" to get item 3 of (get bounds of window of desktop)' 2>/dev/null || echo 1024); echo "width $W"; X0=$((W/2-300))
-$A > "$OUT/app.log" 2>&1 & P=$!
-sleep 4; mem idle; shot 00-closed
+open build/Islet.app; sleep 4; P=$(pgrep -x Islet); mem idle; shot 00-closed
 $D move $((W/2)) 10 sleep 0.12; shot 01-opening; sleep 0.7; tab 0; shot 02-music-empty; mem open-music-empty
 $D move 200 500 sleep 0.1; shot 03-closing; sleep 0.8; shot 04-closed; mem closed-again
 # music
@@ -33,7 +32,8 @@ sleep 6; ok "reader sleeps while Spotify plays" "! pgrep -f nowplaying.dylib"; m
 kill -USR1 $M; sleep 1.4; shot 09-track-peek; sleep 3; shot 09-track-after; ok "track change while closed" "grep -q skipped $OUT/player.log"
 # shelf
 F=$T/files; mkdir -p $F; echo hello > "$F/Notes.md"; cp "$OUT/05-music.png" "$F/Screenshot.png"; cp /System/Library/CoreServices/DefaultDesktop.heic $F/Wallpaper.heic 2>/dev/null
-$D copy "$F/Notes.md" "$F/Screenshot.png"
+osascript -e 'tell application "Finder"' -e activate -e "set w to make new Finder window to (POSIX file \"$PWD/$F\" as alias)" -e 'select every item of target of w' -e 'end tell' >/dev/null; sleep 1
+$D cmd 8 sleep 0.8; screencapture -x "$OUT/10-finder-copy.png"; osascript -e 'tell application "Finder" to close every window'
 $D move $((W/2)) 10 sleep 1; shot 10-paste-pill
 tab 1; $D click $((X0+519)) 55 sleep 2; shot 11-shelf; mem open-shelf
 ok "paste holds 2 files" "[ \$(plutil -p ~/Library/Application\ Support/Islet/shelf.plist | grep -c '\"path\"') = 2 ]"
