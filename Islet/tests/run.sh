@@ -38,9 +38,9 @@ ok "original still there" "ls $F/Notes.md $F/Screenshot.png"
 mkdir -p $T/in; echo x > "$T/in/Dropped.txt"
 osascript -e "tell application \"Finder\"" -e "activate" -e "set w to make new Finder window to (POSIX file \"$PWD/$T/in\" as alias)" -e "set current view of w to icon view" -e "set bounds of w to {100, 300, 700, 650}" -e "set position of item 1 of w to {150, 100}" -e "end tell" >/dev/null 2>&1
 sleep 1.5; screencapture -x "$OUT/13-finder.png"
-$D drag ${DROPX:-250} ${DROPY:-460} $((W/2)) 60 sleep 1; shot 14-dropped
+($D dragvia ${DROPX:-427} ${DROPY:-452} $((W/2)) 12 $((W/2-80)) 100 sleep 1 & sleep 1.75; shot 14-dropping; wait $!); shot 14-dropped
 ok "drop a file on the notch" "plutil -p ~/Library/Application\ Support/Islet/shelf.plist | grep -q Dropped.txt"
-$D move 200 600 sleep 1.2
+$D move 200 600 sleep 1.6; shot 14-shelf-closed
 # other tabs
 $D move $((W/2)) 10 sleep 1; tab 2; sleep 4; shot 15-stats; mem open-stats
 tab 3; shot 16-timer; $D click $((X0+264)) 129 sleep 1.2; shot 17-timer-running; mem open-timer

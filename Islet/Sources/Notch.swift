@@ -498,11 +498,16 @@ final class NotchView: NSView, NSDraggingSource {
     override func mouseExited(with e: NSEvent) { track(pointer) }
 
     private func button(at p: CGPoint) -> Button? {
-        guard state == .open, let root = layer else { return nil }
-        // hitTest works in the superlayer's space, where this flipped root's y runs upwards.
-        var l = root.hitTest(CGPoint(x: p.x, y: bounds.height - p.y))
-        while let c = l { if let b = c as? Button { return b }; l = c.superlayer }
-        return nil
+        guard state == .open else { return nil }
+        // CALayer.hitTest gives up at the clip layer's shape mask, so walk the tree here.
+        func find(_ l: CALayer, _ p: CGPoint) -> Button? {
+            guard !l.isHidden, l.opacity > 0 else { return nil }
+            let q = l.convert(p, from: l.superlayer), within = l.bounds.contains(q)
+            if l.masksToBounds, !within { return nil }
+            for s in (l.sublayers ?? []).reversed() { if let b = find(s, q) { return b } }
+            return within ? l as? Button : nil
+        }
+        return find(stage, p)
     }
 
     private func hover(_ p: CGPoint?) {
@@ -522,16 +527,14 @@ final class NotchView: NSView, NSDraggingSource {
         pressPoint = p
         pressed = button(at: p)
         guard let b = pressed else { return }
-        if let d = b.drag { d(b.convert(layerPoint(p), from: layer), false) } else { b.setPressed(true) }
+        if let d = b.drag { d(b.convert(p, from: layer), false) } else { b.setPressed(true) }
         if e.clickCount == 2 { (b as? Tile)?.openFile() }
     }
-
-    private func layerPoint(_ p: CGPoint) -> CGPoint { p }
 
     override func mouseDragged(with e: NSEvent) {
         guard let b = pressed else { return }
         let p = convert(e.locationInWindow, from: nil)
-        if let d = b.drag { d(b.convert(layerPoint(p), from: layer), false); return }
+        if let d = b.drag { d(b.convert(p, from: layer), false); return }
         if let items = b.dragItems?(), !items.isEmpty, hypot(p.x - pressPoint.x, p.y - pressPoint.y) > 4 {
             b.setPressed(false); pressed = nil
             beginDrag(items, e)
@@ -542,7 +545,7 @@ final class NotchView: NSView, NSDraggingSource {
         guard let b = pressed else { return }
         pressed = nil
         let p = convert(e.locationInWindow, from: nil)
-        if let d = b.drag { d(b.convert(layerPoint(p), from: layer), true) } else {
+        if let d = b.drag { d(b.convert(p, from: layer), true) } else {
             b.setPressed(false)
             if button(at: p) === b { b.action?() }
         }
