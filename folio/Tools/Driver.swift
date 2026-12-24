@@ -22,7 +22,10 @@ import AppKit
         var info = task_vm_info_data_t()
         var n = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
         _ = withUnsafeMutablePointer(to: &info) { $0.withMemoryRebound(to: integer_t.self, capacity: Int(n)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &n) } }
-        return String(format: "%.1f MB", Double(info.phys_footprint) / 1_048_576)
+        var heap = malloc_statistics_t()
+        malloc_zone_statistics(nil, &heap)
+        let mb = 1_048_576.0
+        return String(format: "%.1f MB (heap %.1f used of %.1f)", Double(info.phys_footprint) / mb, Double(heap.size_in_use) / mb, Double(heap.size_allocated) / mb)
     }
     static func key(_ code: UInt16, _ chars: String, _ mods: NSEvent.ModifierFlags = []) {
         let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: mods, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.window!.windowNumber,
@@ -234,8 +237,8 @@ import AppKit
         w.window!.close(); await wait(1.5)
         print("window closed \(memory())")
         let foot = Process()
-        foot.executableURL = URL(fileURLWithPath: "/usr/bin/footprint")
-        foot.arguments = ["\(getpid())"]
+        foot.executableURL = URL(fileURLWithPath: "/bin/sh")
+        foot.arguments = ["-c", "heap -sortBySize \(getpid()) 2>/dev/null | head -45 | cut -c1-130"]
         try? foot.run(); foot.waitUntilExit()
     }
 }

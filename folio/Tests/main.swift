@@ -217,6 +217,13 @@ if CommandLine.arguments.count > 1 {
         check(j.errors.isEmpty && read(disk + "/t 2/n/x.txt") == "deep" && !Paths.exists(src + "/t"), "move to \(disk) \(j.errors)")
         let u = FileActions.undo(j.undoRecord!)
         check(read(src + "/t/n/x.txt") == "deep", "undo move from \(disk) \(u.errors)")
+        // The Trash was emptied before Undo, so the moved copy is the only one left.
+        let only = file("vol/only.txt", "only")
+        let m = FileJob(.move, [only], to: disk); m.run()
+        for case .moved(_, let trashed) in m.steps { try? fm.removeItem(atPath: trashed) }
+        let lost = FileActions.undo(m.undoRecord!)
+        check(!lost.errors.isEmpty && read(disk + "/only.txt") == "only", "undo never trashes the last copy on \(disk)")
+        try? fm.removeItem(atPath: disk + "/only.txt")
         j = FileJob(.copy, [src + "/big.bin"], to: disk); j.resolve = { _ in (.replace, true) }; j.onProgress = { [unowned j] p in if p.done > 0 { j.cancel() } }
         j.run()
         check(Scan.stat(disk + "/big.bin")?.size == 7_000_000 && clean(disk), "stopping a replace keeps the old file")

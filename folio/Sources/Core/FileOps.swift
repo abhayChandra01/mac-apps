@@ -142,7 +142,7 @@ final class FileJob {
                         try FileJob.rename(temp, target)
                     } catch { try? FileManager.default.removeItem(atPath: temp); throw error }
                     steps.append(.created(target))
-                    if mode == .move { try removeOriginal(source) }
+                    if mode == .move { try removeOriginal(source, copy: target) }
                     if top { results.append(target) }
                     return
                 }
@@ -162,16 +162,17 @@ final class FileJob {
         do { try FileJob.rename(temp, target) } catch { try? FileManager.default.removeItem(atPath: temp); throw error }
         steps.append(.created(target))
         if top { results.append(target) }
-        if mode == .move { try removeOriginal(source) }
+        if mode == .move { try removeOriginal(source, copy: target) }
     }
 
     private func isSameFile(_ a: String, _ b: String) -> Bool { Paths.real(a) == Paths.real(b) }
 
-    /// The copy is complete and in place, so the original can go. Undo then means copying back,
-    /// so the original goes to its own disk's Trash when there is one.
-    private func removeOriginal(_ path: String) throws {
+    /// The copy is complete and in place, so the original can go to its own disk's Trash.
+    /// Some disks have none. The new copy is then the only one, so undo must not touch it.
+    private func removeOriginal(_ path: String, copy: String) throws {
         var local: [Step] = []
         if (try? FileJob.trash(path, into: &local)) != nil { steps.append(contentsOf: local); return }
+        steps.removeAll { if case .created(copy) = $0 { return true } else { return false } }
         do { try FileManager.default.removeItem(atPath: path) } catch {
             throw FSError("Copied \(Paths.name(path)), but the original couldn't be removed.")
         }
@@ -327,6 +328,14 @@ enum FileActions {
         return UndoRecord(title: "Rename", steps: steps)
     }
 
+    /// Deletes for good. One stubborn file doesn't stop the rest.
+    static func delete(_ paths: [String]) throws {
+        var errors: [Error] = []
+        for p in paths { do { try FileManager.default.removeItem(atPath: p) } catch { errors.append(error) } }
+        guard let first = errors.first else { return }
+        throw FSError(errors.count == 1 ? first.localizedDescription : "\(errors.count) items couldn't be deleted. \(first.localizedDescription)")
+    }
+
     static func trash(_ paths: [String]) -> (undo: UndoRecord?, errors: [String]) {
         var steps: [Step] = [], errors: [String] = []
         for p in paths { do { try FileJob.trash(p, into: &steps) } catch { errors.append(error.localizedDescription) } }
@@ -336,17 +345,23 @@ enum FileActions {
     /// Reverses a record. Returns the record that would redo it, plus anything that couldn't be reversed.
     static func undo(_ record: UndoRecord) -> (redo: UndoRecord?, errors: [String], touched: [String]) {
         var inverse: [Step] = [], errors: [String] = [], touched: [String] = []
+        // A move between disks is "copy created" then "original trashed". If the original can't come back,
+        // the copy is the only one left and has to stay.
+        var keepCopy = false
         for step in record.steps.reversed() {
             do {
                 switch step {
                 case .moved(let from, let to):
+                    keepCopy = true
                     guard Paths.exists(to) else { throw FSError("\(Paths.name(to)) is no longer where Folio left it.") }
                     let parent = Paths.parent(from)
                     if !Paths.exists(parent) { try FileManager.default.createDirectory(atPath: parent, withIntermediateDirectories: true) }
                     try FileJob.rename(to, from)
+                    keepCopy = false
                     inverse.append(.moved(from: to, to: from))
                     touched.append(from)
                 case .created(let path):
+                    if keepCopy { keepCopy = false; continue }
                     guard Paths.exists(path) else { continue }
                     try FileJob.trash(path, into: &inverse)
                 }

@@ -50,7 +50,7 @@ jobs:
           cd folio && ./build.sh app && ditto -c -k --keepParent build/Folio.app /tmp/out/Folio.zip && ls -la /tmp/out/Folio.zip
           codesign -dv --verbose=2 build/Folio.app 2>&1 | head; lipo -info build/Folio.app/Contents/MacOS/Folio
           for f in 256x256 32x32 16x16; do cp build/AppIcon.iconset/icon_$f.png /tmp/out/icon_$f.png; done
-          open -n build/Folio.app; sleep 6
+          pkill vdisplay || true; sleep 1; open -n build/Folio.app; sleep 5
           P=$(pgrep -f 'Folio.app/Contents/MacOS/Folio' | head -1); echo "release app pid ${P:-not running}"
           screencapture -x /tmp/out/99-release.png || true
           footprint $P | grep phys_footprint; kill $P

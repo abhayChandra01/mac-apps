@@ -7,6 +7,15 @@ import AppKit
     /// Work runs one job at a time, so undo order always matches what happened.
     private let queue = DispatchQueue(label: "folio.ops", qos: .userInitiated)
     private(set) var busy = 0
+    private var jobs: [FileJob] = []
+
+    /// Before quitting: stops copies and gives them a moment to remove their unfinished files.
+    func stopAll() {
+        jobs.forEach { $0.cancel() }
+        let idle = DispatchSemaphore(value: 0)
+        queue.async { idle.signal() }
+        _ = idle.wait(timeout: .now() + 3)
+    }
 
     var undoTitle: String? { undoStack.last?.title }
     var redoTitle: String? { redoStack.last?.title }
@@ -60,6 +69,7 @@ import AppKit
         var pill: ProgressPill?
         var finished = false, asking = false
         busy += 1
+        jobs.append(job)
         // Most jobs finish instantly. Only slow ones show progress.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
             if !finished && !asking { pill = host?.toasts.progress("\(mode == .copy ? "Copying" : "Moving") \(count) to \(place)") { job.cancel() } }
@@ -81,12 +91,13 @@ import AppKit
             DispatchQueue.main.async {
                 finished = true
                 self.busy -= 1
+                self.jobs.removeAll { $0 === job }
                 pill?.finish()
                 self.push(job.undoRecord)
                 done(job.results)
                 if !job.errors.isEmpty { self.fail(job.errors) }
                 else if job.isCancelled { self.toast("Stopped", symbol: "xmark", undo: job.undoRecord != nil) }
-                else if !job.steps.isEmpty { self.toast("\(mode == .copy ? "Copied" : "Moved") \(count) to \(place)", undo: true) }
+                else if !job.results.isEmpty { self.toast("\(mode == .copy ? "Copied" : "Moved") \(count) to \(place)", undo: job.undoRecord != nil) }
             }
         }
     }
@@ -99,7 +110,7 @@ import AppKit
                 self.busy -= 1
                 self.push(r.undo)
                 done()
-                if !r.errors.isEmpty { self.fail(r.errors) } else { self.toast("Moved \(paths.count == 1 ? Paths.name(paths[0]) : Format.count(paths.count, "item")) to Trash", symbol: "trash", undo: true) }
+                if !r.errors.isEmpty { self.fail(r.errors) } else { self.toast("Moved \(paths.count == 1 ? Paths.name(paths[0]) : Format.count(paths.count, "item")) to Trash", symbol: "trash", undo: r.undo != nil) }
             }
         }
     }

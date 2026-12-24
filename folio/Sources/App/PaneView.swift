@@ -645,7 +645,7 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
         let what = list.count == 1 ? "“\(list[0].name)”" : Format.count(list.count, "item")
         root?.window_?.show(ConfirmSheet("Delete \(what) for good?", "This skips the Trash and can't be undone.", button: "Delete") {
             Ops.shared.quick("Delete", toast: false) {
-                for e in list { try FileManager.default.removeItem(atPath: e.path) }
+                try FileActions.delete(list.map(\.path))
                 return ([], nil)
             } done: { [weak self] _ in self?.load(change: .live) }
         })
@@ -703,7 +703,7 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
         guard !list.isEmpty else { Ops.shared.toast("Trash is already empty", symbol: "trash"); return }
         root?.window_?.show(ConfirmSheet("Empty the Trash?", "\(Format.count(list.count, "item")) will be gone for good.", button: "Empty Trash") {
             Ops.shared.quick("Empty Trash", toast: false, busy: "Emptying Trash") {
-                for e in list { try FileManager.default.removeItem(atPath: e.path) }
+                try FileActions.delete(list.map(\.path))
                 return ([], nil)
             } done: { [weak self] _ in self?.load(change: .live) }
         })

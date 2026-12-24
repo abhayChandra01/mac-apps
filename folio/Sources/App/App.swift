@@ -47,7 +47,9 @@ import UniformTypeIdentifiers
         alert.informativeText = "Quitting now stops the copy. Unfinished files are not kept."
         alert.addButton(withTitle: "Keep Copying")
         alert.addButton(withTitle: "Quit Anyway")
-        return alert.runModal() == .alertFirstButtonReturn ? .terminateCancel : .terminateNow
+        if alert.runModal() == .alertFirstButtonReturn { return .terminateCancel }
+        Ops.shared.stopAll()
+        return .terminateNow
     }
     func applicationSupportsSecureRestorableState(_ a: NSApplication) -> Bool { true }
 
