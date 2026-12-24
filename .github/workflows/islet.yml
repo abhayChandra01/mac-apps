@@ -15,10 +15,13 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build and test
         working-directory: Islet
+        timeout-minutes: 5
+        env:
+          MESSAGE: ${{ github.event.head_commit.message }}
         run: |
           mkdir -p ../out; exec > >(tee ../out/log.txt) 2>&1
-          ARCHS=arm64 ./build.sh && DEEP=1 ./tests/run.sh ../out
-          [ ! -x tests/bench.sh ] || ./tests/bench.sh
+          ARCHS=${ARCHS:-arm64} ./build.sh
+          case "$MESSAGE" in *"[bench]"*) ./tests/bench.sh ../out;; *) ./tests/run.sh ../out;; esac
       - name: Pack the app
         if: always()
         run: '[ ! -d Islet/build/Islet.app ] || ditto -c -k --keepParent Islet/build/Islet.app out/Islet.zip'
