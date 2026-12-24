@@ -1,7 +1,7 @@
 import AppKit
 import UniformTypeIdentifiers
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var watch: [Any] = []
 
     func applicationWillFinishLaunching(_ n: Notification) {

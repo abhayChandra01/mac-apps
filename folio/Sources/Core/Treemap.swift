@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// Squarified treemap: areas match sizes and tiles stay close to square.

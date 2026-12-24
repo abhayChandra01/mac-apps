@@ -16,30 +16,33 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
-      - name: Compile
+      - name: Compile and test the file engine
         run: |
-          cd folio
-          (./build.sh driver 2>&1 | grep -E 'error|Undefined|ld:' | sort -u | head -80; exit ${PIPESTATUS[0]}) & A=$!
-          swiftc -swift-version 5 -suppress-warnings Tools/demo.swift -o build-demo & B=$!
-          wait $B; wait $A
-      - name: File engine tests
-        if: success() || failure()
-        run: |
-          cd folio
-          hdiutil create -size 60m -fs APFS -volname TestAPFS /tmp/a.dmg -quiet && hdiutil attach /tmp/a.dmg -quiet
-          hdiutil create -size 60m -fs ExFAT -volname TESTFAT /tmp/f.dmg -quiet && hdiutil attach /tmp/f.dmg -quiet
-          ./build.sh test /Volumes/TestAPFS /Volumes/TESTFAT
+          cd folio && mkdir -p /tmp/out build
+          export HOME_DEMO=/Users/Shared/abhay; mkdir -p $HOME_DEMO
+          ./build.sh driver > /tmp/driver.txt 2>&1 & A=$!
+          (swiftc -swift-version 5 -suppress-warnings Tools/demo.swift -o build/demo && ./build/demo $HOME_DEMO) & B=$!
+          (hdiutil create -size 60m -fs APFS -volname TestAPFS /tmp/a.dmg -quiet && hdiutil attach /tmp/a.dmg -quiet
+           hdiutil create -size 60m -fs ExFAT -volname TESTFAT /tmp/f.dmg -quiet && hdiutil attach /tmp/f.dmg -quiet
+           ./build.sh test /Volumes/TestAPFS /Volumes/TESTFAT) > /tmp/tests.txt 2>&1 & C=$!
+          ok=0
+          wait $B || ok=1
+          wait $C || ok=1
+          wait $A || ok=1
+          echo "=== tests"; tail -60 /tmp/tests.txt
+          echo "=== driver build"; grep -E 'error:|Undefined|^ld|While |^[0-9]+\.' /tmp/driver.txt | cut -c1-400 | sort -u | head -80
+          exit $ok
       - name: Screenshots, memory and speed
         run: |
           cd folio
-          mkdir -p /tmp/out; export HOME_DEMO=/Users/Shared/abhay
-          mkdir -p $HOME_DEMO; ./build-demo $HOME_DEMO
+          export HOME_DEMO=/Users/Shared/abhay
           clang -fobjc-arc Tools/vdisplay.m -framework AppKit -o /tmp/vdisplay && (/tmp/vdisplay & sleep 2)
           (CFFIXED_USER_HOME=$HOME_DEMO FOLIO_OUT=/tmp/out ./build/Folio-driver 2>&1 | tee /tmp/out/driver.log) & D=$!
           for i in $(seq 100); do sleep 1; kill -0 $D 2>/dev/null || break; done
           if kill -0 $D 2>/dev/null; then echo TIMEOUT; sample Folio-driver 1 -file /tmp/out/sample.txt; screencapture -x /tmp/out/zz-stuck.png; pkill Folio-driver; fi
           ls ~/Library/Logs/DiagnosticReports/ | grep -i folio && cat ~/Library/Logs/DiagnosticReports/Folio* | head -c 6000 || true
       - name: Release build
+        if: contains(github.event.head_commit.message, '[release]')
         run: |
           cd folio && ./build.sh app && ditto -c -k --keepParent build/Folio.app /tmp/out/Folio.zip && ls -la /tmp/out/Folio.zip
       - name: Publish

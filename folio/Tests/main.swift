@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 // A plain executable, so the tests need nothing but the compiler. Works in a scratch folder.
@@ -175,8 +176,12 @@ do {
 // MARK: Treemap
 do {
     let r = Treemap.layout([6, 6, 4, 3, 2, 2, 1], in: CGRect(x: 0, y: 0, width: 600, height: 400))
-    check(abs(r.reduce(0) { $0 + $1.width * $1.height } - 240_000) < 1 && abs(r[0].width * r[0].height - 60_000) < 1, "areas")
-    check(r.allSatisfy { $0.minX >= -0.01 && $0.maxX <= 600.01 && $0.minY >= -0.01 && $0.maxY <= 400.01 }, "bounds")
+    let areas: [CGFloat] = r.map { $0.width * $0.height }
+    let sum: CGFloat = areas.reduce(0, +)
+    check(abs(sum - 240_000) < 1, "total area")
+    check(abs(areas[0] - 60_000) < 1, "first area")
+    let board = CGRect(x: -0.01, y: -0.01, width: 600.02, height: 400.02)
+    check(r.allSatisfy { board.contains($0) }, "bounds")
 }
 
 // MARK: Another disk
