@@ -399,7 +399,7 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
         if recent { s.skip = ["node_modules", "Library", "DerivedData"] }
         searcher = s
         present(.none)
-        let recent = self.recent
+        let newestOnly = recent
         let own = everywhere || recent ? Set<String>() : Set(hits.map(\.path)), hidden = Prefs.hidden
         let lock = NSLock()
         var found: [Entry] = [], scheduled = false
@@ -418,7 +418,7 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
                 lock.lock()
                 found.append(contentsOf: batch.filter { !own.contains($0.path) })
                 // Only the newest files are shown, so the rest needn't stay in memory.
-                if recent && found.count > 900 { found = newest(found) }
+                if newestOnly && found.count > 900 { found = newest(found) }
                 let go = !scheduled
                 scheduled = true
                 lock.unlock()
