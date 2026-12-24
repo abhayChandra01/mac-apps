@@ -178,8 +178,9 @@ final class NotchView: NSView, NSDraggingSource {
         buildChrome()
         tabIndex = -1
         select(index ?? min(max(Prefs.tab, 0), Tab.count - 1))
-        NowPlaying.shared.panelOpen = true
         haptic()
+        // The media reader is another process; starting it waits until the first frame is on its way.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [weak self] in if self?.state == .open { NowPlaying.shared.panelOpen = true } }
     }
 
     func close(now: Bool = false) {

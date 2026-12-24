@@ -33,10 +33,10 @@ func bench(_ v: NotchView) {
     func at(_ d: Double, _ f: @escaping () -> Void) { t += d; DispatchQueue.main.asyncAfter(deadline: .now() + t, execute: f) }
     at(0) { say("idle") }
     // us<n>: microseconds from "open" to the finished layer tree being handed to the window server.
-    func timed(_ i: Int) { let t = CACurrentMediaTime(); v.open(i); CATransaction.flush(); print("us\(i)=\(Int((CACurrentMediaTime() - t) * 1e6))", terminator: " ") }
+    func timed(_ i: Int, _ n: String = "us") { let t = CACurrentMediaTime(); v.open(i); CATransaction.flush(); print("\(n)\(i)=\(Int((CACurrentMediaTime() - t) * 1e6))", terminator: " ") }
     for i in 0..<6 { at(0.3) { timed(i) }; at(0.9) { say("t\(i)"); v.close() }; at(0.6) {} }
     at(2) { say("closed") }
-    for _ in 0..<2 { for i in 0..<6 { at(0.2) { v.open(i) }; at(0.5) { v.close() }; at(0.5) {} } }
+    for r in 0..<2 { for i in 0..<6 { at(0.2) { r == 1 ? timed(i, "again") : v.open(i) }; at(0.5) { v.close() }; at(0.5) {} } }
     at(3) { say("cycled"); print(""); exit(0) }
 }
 #endif

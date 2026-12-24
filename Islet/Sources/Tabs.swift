@@ -25,12 +25,16 @@ class Tab {
     func close() {}
     func scroll(_ d: CGFloat) -> Bool { false }
     func add(_ l: CALayer) { layer.addSublayer(l); parts.append(l) }
+    /// Starting another process takes a few milliseconds; the panel's first frame goes out before that.
+    func afterFrame(_ f: @escaping () -> Void) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [weak self] in if self != nil { f() } }
+    }
 }
 
 // MARK: Music
 
 final class MusicTab: Tab {
-    private let art = Layer(), glow = Layer(), wash = CAGradientLayer()
+    private let art = Layer(), glow = Layer(), wash = Layer()
     private var track: Layer!
     private var title: Text!, artist: Text!, now: Text!, left: Text!
     private var bar: Button!, fill: Layer!, knob: Layer!, bars: Bars!
@@ -42,12 +46,9 @@ final class MusicTab: Tab {
 
     override func build() {
         // The cover lights the panel: a wide, soft wash of its colour behind everything.
-        wash.type = .radial
-        wash.frame = CGRect(x: -60, y: -90, width: 720, height: 320)
-        wash.startPoint = CGPoint(x: 136 / 720, y: 160 / 320)
-        wash.endPoint = CGPoint(x: (136 + 400) / 720, y: (160 + 150) / 320)
-        wash.locations = [0, 0.45, 1]
-        wash.actions = ["colors": noAnim, "hidden": noAnim]
+        wash.frame = CGRect(x: -30, y: 28, width: 400, height: 84)
+        wash.shadowPath = CGPath(ellipseIn: wash.bounds, transform: nil)
+        wash.shadowRadius = 56; wash.shadowOpacity = 0.3; wash.shadowOffset = .zero
         layer.addSublayer(wash)
         glow.frame = CGRect(x: 30, y: 24, width: 92, height: 92)
         glow.cornerRadius = 20
@@ -132,8 +133,7 @@ final class MusicTab: Tab {
             shownArt = n.art
             art.contents = n.art
             glow.shadowColor = n.tint
-            let c = [n.tint.copy(alpha: 0.3)!, n.tint.copy(alpha: 0.1)!, n.tint.copy(alpha: 0)!]
-            if first { wash.colors = c } else { ease(wash, "colors", to: c, 0.6) }
+            if first { wash.shadowColor = n.tint } else { ease(wash, "shadowColor", to: n.tint, 0.6) }
             bars.tint(n.tint)
             if !first { spring(art, "transform.scale", to: 1.0, from: 0.86, stiffness: 300, damping: 18); ease(art, "opacity", to: Float(1), from: Float(0.2), 0.25) }
         }
@@ -272,9 +272,10 @@ final class ShelfTab: Tab {
             if !first { spring(t, "transform.scale", to: 1.0, from: 0.4, stiffness: 340, damping: 18); ease(t, "opacity", to: Float(1), from: Float(0), 0.15) }
             return t
         }
-        if first { enter(tiles, delay: 0.12) }
+        if first { enter(tiles, delay: 0.06) }
         clamp()
-        Shelf.shared.makeThumbs(items) { [weak self] in self?.thumbs() }
+        let make = { [weak self] in Shelf.shared.makeThumbs(items) { self?.thumbs() } }
+        if first { afterFrame(make) } else { make() }
     }
 
     private func tile(_ i: Shelf.Item) -> Tile {
@@ -522,8 +523,10 @@ final class ToolsTab: Tab {
             tiles.append(b); icons.append(s); subs.append(sub)
         }
         reload()
-        Child.helper(["--dark"]) { [weak self] in Self.dark = $0.hasPrefix("1"); self?.reload() }
-        Child.helper(["--mic"]) { [weak self] in Self.setMic($0); self?.reload() }
+        afterFrame { [weak self] in
+            Child.helper(["--dark"]) { Self.dark = $0.hasPrefix("1"); self?.reload() }
+            Child.helper(["--mic"]) { Self.setMic($0); self?.reload() }
+        }
     }
     private static func setMic(_ s: String) { mic = s.hasPrefix("none") ? nil : s.hasPrefix("1") }
 
@@ -600,7 +603,7 @@ final class SettingsTab: Tab {
         mem = makeText("", size: 11, color: Palette.tertiary, frame: CGRect(x: 22, y: 124, width: 556, height: 14), digits: true)
         add(mem)
         reload(); tick()
-        Child.helper(["--login"]) { [weak self] in Self.login = $0.hasPrefix("1"); self?.reload() }
+        afterFrame { [weak self] in Child.helper(["--login"]) { Self.login = $0.hasPrefix("1"); self?.reload() } }
     }
 
     private func toggle(_ col: Int, _ row: Int, _ s: String, _ get: @escaping () -> Bool, _ flip: @escaping () -> Void) {
