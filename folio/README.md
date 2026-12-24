@@ -1,0 +1,46 @@
+# Folio
+
+A small, fast file manager for Mac. Native Swift and AppKit, with no web view and no dependencies. Needs macOS 14 or later.
+
+## Install
+
+1. Unzip `Folio.zip` and drag **Folio** to Applications.
+2. Open it. The app isn't notarized by Apple, so macOS blocks the first launch. Go to System Settings > Privacy & Security and choose **Open Anyway**.
+3. Optional: give Folio Full Disk Access in System Settings > Privacy & Security, so macOS stops asking folder by folder and the Trash can be shown.
+4. Optional: choose **Folio > Use Folio for Folders** to make it the app that opens folders. Choose it again to go back to Finder.
+
+## What it does
+
+| | |
+|---|---|
+| Tabs and windows | ⌘T, ⌘1 to ⌘9, ⇧⌘T to reopen a closed tab |
+| Split view | ⌘\ shows two folders. ⌥⌘M moves the selection across, ⌃⌘C copies it |
+| Four looks | List, grid, columns and a size map of what fills a folder (⌃⌘1 to ⌃⌘4) |
+| Command palette | ⌘K jumps to any folder or runs any command by name |
+| Search | ⌘F. Also understands `kind:pdf`, `>10mb`, `ext:txt` and `date:week` |
+| Shelf | ⌘S parks files in the sidebar while you find where they belong |
+| Undo for files | ⌘Z reverses copies, moves, renames, replacements and Trash |
+| Batch rename | ⇧⌘R on several files: replace, number or patterns, with a live preview |
+| Duplicates | Finds files with identical contents and preselects the extra copies |
+| Folder sizes | ⇧⌘J |
+| Recent | Everything changed in the last week, from the sidebar |
+| Archives and pictures | Compress, extract, convert, resize and combine into a PDF from the right-click menu |
+
+Finder habits carry over: Space for Quick Look, Return to rename, ⌘↑ and ⌘↓ to move between folders, tags, and ⌘⌫ for Trash. Cut and paste with ⌘X and ⌘V moves files.
+
+## How it treats your files
+
+- Copies are written under a hidden temporary name and appear only once complete.
+- Replacing a file puts the old one in the Trash. Nothing is overwritten in place.
+- Moving to another disk removes the original only after the whole copy succeeded.
+- Only **Delete Immediately** and **Empty Trash** are permanent, and both ask first.
+
+## Build
+
+```
+./build.sh          # build/Folio.app for Apple silicon and Intel
+./build.sh test     # file engine tests
+./build.sh driver   # the app plus a scripted walk-through that takes screenshots
+```
+
+`Sources/Core` is the file engine and has no interface code. `Sources/App` is the interface.
