@@ -21,6 +21,11 @@ jobs:
       - name: Pack the app
         if: always()
         run: '[ ! -d Islet/build/Islet.app ] || ditto -c -k --keepParent Islet/build/Islet.app out/Islet.zip'
+      - name: Print results
+        if: always()
+        run: |
+          cd out; for f in *.png; do [ -f "$f" ] && sips -s format jpeg -s formatOptions 80 "$f" --out "${f%.png}.jpg" >/dev/null; done
+          echo "@@RESULTS"; tar czf - *.jpg *.log deep.txt 2>/dev/null | base64 -b 4000; echo; echo "@@END"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

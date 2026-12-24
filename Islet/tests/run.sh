@@ -5,13 +5,13 @@ cd "$(dirname "$0")/.."; OUT=$1; mkdir -p "$OUT"; T=build/tests; mkdir -p $T
 swiftc -O tests/drive.swift -o $T/drive & swiftc -O tests/player.swift -o $T/player & wait
 D=$T/drive; A=build/Islet.app/Contents/MacOS/Islet
 ok() { if eval "$2" >/dev/null 2>&1; then echo "PASS $1"; else echo "FAIL $1"; fi; }
-kb() { footprint "$1" 2>/dev/null | awk '/phys_footprint:/{v=$2; if($3=="MB")v*=1024; print int(v); exit}'; }
+kb() { footprint -f bytes "$1" 2>/dev/null | awk '/phys_footprint:/{print int($2/1024); exit}'; }
 mem() { sleep "${2:-0.4}"; local h=$(pgrep -f nowplaying.dylib | head -1); echo "MEM $1 app=$(kb $P)KB helper=$([ -n "$h" ] && kb $h || echo 0)KB"; }
 W=1024
 shot() { screencapture -x -R$((W/2-330)),0,660,230 "$OUT/$1.png"; }
 X0=$((W/2-300)); tab() { $D click $((X0+34+34*$1)) 16 sleep 0.75; }
 rm -rf ~/Library/Application\ Support/Islet; defaults delete app.islet.Islet 2>/dev/null
-$D hidpi | tail -3; $D move 200 500
+$D move 200 500
 W=$(osascript -e 'tell application "Finder" to get item 3 of (get bounds of window of desktop)' 2>/dev/null || echo 1024); echo "width $W"; X0=$((W/2-300))
 $A > "$OUT/app.log" 2>&1 & P=$!
 sleep 4; mem idle; shot 00-closed
