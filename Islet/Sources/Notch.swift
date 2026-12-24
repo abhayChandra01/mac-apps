@@ -23,7 +23,7 @@ final class NotchPanel: NSPanel {
 /// The whole interface: one view, one layer tree. Tabs are built when shown and thrown away on close.
 final class NotchView: NSView, NSDraggingSource {
     static let openWidth: CGFloat = 600, contentHeight: CGFloat = 158
-    static let margin: CGFloat = 26           // room for the shadow and for springs to overshoot
+    static let margin: CGFloat = 32           // room for the shadow and for springs to overshoot
 
     enum State { case closed, peek, open }
     private(set) var state = State.closed
@@ -34,7 +34,7 @@ final class NotchView: NSView, NSDraggingSource {
     private var notch = CGSize(width: 190, height: 32)
     var openSize: CGSize { CGSize(width: Self.openWidth, height: notch.height + Self.contentHeight) }
 
-    private let stage = Layer(), body = Shape(), clip = Layer(), clipMask = Shape()
+    private let stage = Layer(), body = Shape(), rim = Shape(), clip = Layer(), clipMask = Shape()
     private var wings: Layer?, wingKind = Wing.none, wingLeft: CALayer?, wingRight: CALayer?
     private var wingWidth: CGFloat = 0
     private var chrome: Layer?, tabButtons: [(Button, Shape)] = [], tabPill: Layer?, pastePill: Button?
@@ -59,14 +59,21 @@ final class NotchView: NSView, NSDraggingSource {
         body.fillColor = Palette.black
         body.shadowColor = Palette.black
         body.shadowOpacity = 0
-        body.shadowRadius = 12
-        body.shadowOffset = CGSize(width: 0, height: 6)
+        body.shadowRadius = 15
+        body.shadowOffset = CGSize(width: 0, height: 7)
         stage.addSublayer(body)
+        // A faint line of light along the sides and the bottom, so the panel keeps its outline on a dark wallpaper.
+        rim.fillColor = nil
+        rim.strokeColor = Palette.white(0.11)
+        rim.lineWidth = 1
+        rim.opacity = 0
+        stage.addSublayer(rim)
         stage.addSublayer(clip)
         registerForDraggedTypes([.fileURL, .URL, .string, .png, .tiff] + NSFilePromiseReceiver.readableDraggedTypes.map { .init($0) })
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self))
 
         watchDrags()
+        _ = sampler.sample(full: false)           // so the first look at Stats already has a CPU reading
         NowPlaying.shared.onChange = { [weak self] track, art in self?.playingChanged(track, art) }
         Shelf.shared.onChange = { [weak self] in self?.tab?.reload(); self?.refreshChrome(); self?.updateWings() }
         Focus.shared.onChange = { [weak self] in self?.tab?.reload(); self?.updateWings() }
@@ -117,7 +124,7 @@ final class NotchView: NSView, NSDraggingSource {
     // MARK: shape
 
     /// Same element count for every size, so any two shapes interpolate.
-    private func path(_ w: CGFloat, _ h: CGFloat, ear e: CGFloat, corner r: CGFloat, dx: CGFloat = 0) -> CGPath {
+    private func path(_ w: CGFloat, _ h: CGFloat, ear e: CGFloat, corner r: CGFloat, dx: CGFloat = 0, closed: Bool = true) -> CGPath {
         let p = CGMutablePath(), x = w / 2, k = r * 0.45, t = CGAffineTransform(translationX: dx, y: 0)
         p.move(to: CGPoint(x: -x - e, y: 0), transform: t)
         p.addCurve(to: CGPoint(x: -x, y: e), control1: CGPoint(x: -x - e * 0.45, y: 0), control2: CGPoint(x: -x, y: e * 0.55), transform: t)
@@ -127,27 +134,30 @@ final class NotchView: NSView, NSDraggingSource {
         p.addCurve(to: CGPoint(x: x, y: h - r), control1: CGPoint(x: x - k, y: h), control2: CGPoint(x: x, y: h - k), transform: t)
         p.addLine(to: CGPoint(x: x, y: e), transform: t)
         p.addCurve(to: CGPoint(x: x + e, y: 0), control1: CGPoint(x: x, y: e * 0.55), control2: CGPoint(x: x + e * 0.45, y: 0), transform: t)
-        p.closeSubpath()
+        if closed { p.closeSubpath() }
         return p
     }
 
     private func setShape(animated: Bool = true) {
         let w: CGFloat, h: CGFloat, e: CGFloat, r: CGFloat, k: CGFloat, c: CGFloat
         switch state {
-        case .open: (w, h, e, r, k, c) = (openSize.width, openSize.height, 12, 30, 250, 25)
-        case .peek: (w, h, e, r, k, c) = (max(closedWidth, 300), notch.height + 32, 9, 20, 280, 24)
-        case .closed: (w, h, e, r, k, c) = (closedWidth + (hovering ? 8 : 0), notch.height + (hovering ? 3 : 0), 6, 11, 320, hovering ? 22 : 34)
+        case .open: (w, h, e, r, k, c) = (openSize.width, openSize.height, 12, 32, 380, 30)
+        case .peek: (w, h, e, r, k, c) = (max(closedWidth, 300), notch.height + 32, 9, 20, 340, 27)
+        case .closed: (w, h, e, r, k, c) = (closedWidth + (hovering ? 8 : 0), notch.height + (hovering ? 3 : 0), 6, 11, 420, hovering ? 24 : 39)
         }
         let p = path(w, h, ear: e, corner: r), m = path(w, h, ear: e, corner: r, dx: openSize.width / 2)
+        let line = path(w, h, ear: e, corner: r, closed: false)
         if clip.mask == nil { clipMask.path = body.path.map { _ in path(closedWidth, notch.height, ear: 6, corner: 11, dx: openSize.width / 2) }; clip.mask = clipMask }
         if animated {
             spring(body, "path", to: p, stiffness: k, damping: c)
             spring(clipMask, "path", to: m, stiffness: k, damping: c)
-            ease(body, "shadowOpacity", to: Float(state == .closed ? 0 : 0.45), 0.25)
+            spring(rim, "path", to: line, stiffness: k, damping: c)
+            ease(body, "shadowOpacity", to: Float(state == .closed ? 0 : 0.5), 0.22)
+            ease(rim, "opacity", to: Float(state == .closed ? 0 : 1), state == .closed ? 0.1 : 0.3)
         } else {
-            body.removeAllAnimations(); clipMask.removeAllAnimations()
-            body.path = p; clipMask.path = m
-            body.shadowOpacity = 0
+            body.removeAllAnimations(); clipMask.removeAllAnimations(); rim.removeAllAnimations()
+            body.path = p; clipMask.path = m; rim.path = line
+            body.shadowOpacity = 0; rim.opacity = 0
         }
     }
 
@@ -181,14 +191,14 @@ final class NotchView: NSView, NSDraggingSource {
         NowPlaying.shared.panelOpen = false
         for l in [chrome, tab?.layer] as [Layer?] {
             guard let l else { continue }
-            ease(l, "opacity", to: Float(0), 0.13)
-            ease(l, "transform.scale", to: 0.94, 0.2)
+            ease(l, "opacity", to: Float(0), 0.1)
+            ease(l, "transform.scale", to: 0.95, 0.18)
         }
         setShape(animated: !now)
         updateWings()
         let w = DispatchWorkItem { [weak self] in self?.settle() }
         settleWork = w
-        now ? w.perform() : DispatchQueue.main.asyncAfter(deadline: .now() + 0.42, execute: w)
+        now ? w.perform() : DispatchQueue.main.asyncAfter(deadline: .now() + 0.36, execute: w)
     }
 
     /// Everything the panel needed is released once the closing animation has finished.
@@ -235,7 +245,7 @@ final class NotchView: NSView, NSDraggingSource {
         clip.addSublayer(c)
         chrome = c
         refreshChrome()
-        enter(tabButtons.map { $0.0 }, dy: -8, delay: 0.04, step: 0.02)
+        enter(tabButtons.map { $0.0 }, dy: -6, delay: 0.02, step: 0.014)
     }
 
     /// The Paste button follows the clipboard, on every tab.
@@ -269,16 +279,22 @@ final class NotchView: NSView, NSDraggingSource {
         if let old = tab {
             old.close()
             let l = old.layer
-            ease(l, "opacity", to: Float(0), 0.12)
-            ease(l, "transform.translation.x", to: -24 * dir, 0.16)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.17) { l.removeFromSuperlayer() }
+            ease(l, "opacity", to: Float(0), 0.1)
+            ease(l, "transform.translation.x", to: -24 * dir, 0.14)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { l.removeFromSuperlayer() }
         }
         hot = nil; pressed = nil
         tabIndex = i
         Prefs.tab = i == 5 ? 0 : i
         for (n, (_, s)) in tabButtons.enumerated() { ease(s, "strokeColor", to: n == i ? Palette.primary : Palette.white(0.5), 0.2) }
         if let p = tabPill, i < tabButtons.count {
-            spring(p, "position", to: NSValue(point: tabButtons[i].0.position), from: dir == 0 ? NSValue(point: tabButtons[i].0.position) : nil, stiffness: 380, damping: 28)
+            spring(p, "position", to: NSValue(point: tabButtons[i].0.position), from: dir == 0 ? NSValue(point: tabButtons[i].0.position) : nil, stiffness: 420, damping: 30)
+            if dir != 0 {                         // the pill stretches on its way, like a drop
+                let a = CAKeyframeAnimation(keyPath: "bounds.size.width")
+                a.values = [32, 44, 32]; a.keyTimes = [0, 0.4, 1]; a.duration = 0.3
+                a.timingFunctions = [CAMediaTimingFunction(name: .easeOut), CAMediaTimingFunction(name: .easeInEaseOut)]
+                p.add(a, forKey: "stretch")
+            }
         }
         drawOn(tabButtons[i].1, delay: dir == 0 ? 0.08 : 0)
         let t = Tab.make(i, self)
@@ -286,7 +302,8 @@ final class NotchView: NSView, NSDraggingSource {
         clip.insertSublayer(t.layer, at: 0)
         tab = t
         t.build()
-        enter(t.parts, dx: dir * 26, dy: dir == 0 ? 14 : 0, delay: dir == 0 ? 0.07 : 0.03)
+        enter(t.parts, dx: dir * 22, dy: dir == 0 ? 10 : 0, delay: dir == 0 ? 0.03 : 0.01)
+        if dir == 0 { spring(t.layer, "transform.scale", to: 1.0, from: 0.96, stiffness: 380, damping: 30) }
         setTicker(t.interval)
     }
 
@@ -425,7 +442,7 @@ final class NotchView: NSView, NSDraggingSource {
             self.setShape()
             let settle = DispatchWorkItem { [weak self] in self?.settleWork = nil; if self?.state == .closed { self?.updateWings(); self?.layoutWindow() } }
             self.settleWork = settle
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.42, execute: settle)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.36, execute: settle)
         }
         peekWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
@@ -457,25 +474,33 @@ final class NotchView: NSView, NSDraggingSource {
         return convert(w.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
     }
 
-    private func track(_ p: CGPoint) {
+    private var lastMove: (p: CGPoint, t: Double)?
+
+    private func track(_ p: CGPoint, _ time: Double = 0) {
         if inside(p) {
             closeWork?.cancel(); closeWork = nil
             if state == .open { hover(p); return }
+            // A pointer that has slowed down on the notch means it: open at once. One that is flying along the
+            // menu bar gets a moment to leave again.
+            var slow = false
+            if let l = lastMove, time > l.t, time - l.t < 0.1 { slow = hypot(p.x - l.p.x, p.y - l.p.y) / CGFloat(time - l.t) < 900 }
+            lastMove = time > 0 ? (p, time) : nil
+            if slow { open(); return }
             guard openWork == nil else { return }
             hovering = true
             if state == .closed { setShape() }
-            // Long enough that sweeping along the menu bar does not trigger it, short enough to feel instant.
             let w = DispatchWorkItem { [weak self] in
                 guard let self else { return }
                 self.openWork = nil
                 if self.inside(self.pointer) { self.open() } else { self.unhover() }
             }
             openWork = w
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.09, execute: w)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: w)
         } else {
+            lastMove = nil
             openWork?.cancel(); openWork = nil
             unhover()
-            if state == .open { hover(nil); closeSoon(0.22) }
+            if state == .open { hover(nil); closeSoon(0.14) }
         }
     }
 
@@ -496,8 +521,8 @@ final class NotchView: NSView, NSDraggingSource {
         DispatchQueue.main.asyncAfter(deadline: .now() + s, execute: w)
     }
 
-    override func mouseEntered(with e: NSEvent) { track(convert(e.locationInWindow, from: nil)) }
-    override func mouseMoved(with e: NSEvent) { track(convert(e.locationInWindow, from: nil)) }
+    override func mouseEntered(with e: NSEvent) { track(convert(e.locationInWindow, from: nil), e.timestamp) }
+    override func mouseMoved(with e: NSEvent) { track(convert(e.locationInWindow, from: nil), e.timestamp) }
     override func mouseExited(with e: NSEvent) { track(pointer) }
 
     private func button(at p: CGPoint) -> Button? {
