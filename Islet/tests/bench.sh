@@ -1,21 +1,30 @@
 #!/bin/bash
-cd "$(dirname "$0")/.."; OUT=$1; B=build/bench; mkdir -p $B build/tests; T=build/tests
-for n in com.apple.system.powermanagement.assertions com.apple.system.powermanagement.assertions.anychange; do
-  (perl -e 'alarm 12; exec @ARGV' script -q /dev/null notifyutil -v -w $n < /dev/null 2>&1 | while read l; do echo "NOTIFY $(date +%T) $l"; done) & done
-swiftc -O tests/player.swift -o $T/player &
-sleep 2; echo "PLAY $(date +%T)"; afplay /System/Library/Sounds/Submarine.aiff -t 2; echo "PLAYED $(date +%T)"
+cd "$(dirname "$0")/.."; OUT=$1; B=build/bench; mkdir -p $B build/tests; T=build/tests; PL=$T/Player.app/Contents/MacOS/player
+player() { mkdir -p $T/Player.app/Contents/MacOS; swiftc -O tests/player.swift -o $T/Player.app/Contents/MacOS/player
+  printf '<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.spotify.client</string><key>CFBundleExecutable</key><string>player</string><key>CFBundlePackageType</key><string>APPL</string><key>LSUIElement</key><true/></dict></plist>' > $T/Player.app/Contents/Info.plist
+  codesign -f -s - $T/Player.app 2>/dev/null; }
+player & clang -O tests/names.c -o $T/names
+{ for f in /System/Library/PrivateFrameworks/MediaRemote.framework/Support/mediaremoted /usr/sbin/coreaudiod /System/Library/CoreServices/powerd.bundle/powerd /usr/libexec/audioaccessoryd /usr/sbin/audioclocksyncd; do strings -a $f 2>/dev/null; done
+  echo com.apple.springboard.nowPlayingAppChanged; } | grep -E '^com\.apple\.[A-Za-z0-9._-]+$|^_?kMR[A-Za-z]+Notification$|^com\.apple\.iokit' | sort -u > $T/names.txt; wc -l $T/names.txt
+$T/names 14 < $T/names.txt > $T/fired.txt &
+wait %1; sleep 2; echo "FIRED --- audio" >> $T/fired.txt; afplay /System/Library/Sounds/Glass.aiff; sleep 1; echo "FIRED --- player starts" >> $T/fired.txt
+$PL > $T/pl.log & PP=$!; sleep 3; echo "FIRED --- skip" >> $T/fired.txt; kill -USR1 $PP; sleep 1.5; echo "FIRED --- skip" >> $T/fired.txt; kill -USR1 $PP; sleep 1.5; cat $T/fired.txt
 lib() { clang -Os -fobjc-arc -Wno-arc-performSelector-leaks -dynamiclib -target arm64-apple-macos13.0 Helper/nowplaying.m -framework Foundation -framework CoreGraphics -framework ImageIO "$@"; }
-lib -o $B/full.dylib; lib -DLEAN -o $B/lean.dylib
+lib -DLEAN -o $B/lean.dylib
 make() { local n=$1 l=$2; shift 2; mkdir -p $B/$n.app/Contents/{MacOS,Resources}; sed "s/app.islet.Islet/app.islet.$n/" Info.plist > $B/$n.app/Contents/Info.plist
   cp $B/$l.dylib $B/$n.app/Contents/Resources/nowplaying.dylib
   swiftc -swift-version 5 -Osize -wmo -module-name Islet -target arm64-apple-macos13.0 Sources/*.swift -D BENCH "$@" -o $B/$n.app/Contents/MacOS/Islet -Xlinker -dead_strip -framework IOKit -framework CoreAudio 2>&1 | grep error; }
-make s0 full & make s1 full -D P1 & make s2 full -D P1 -D NOHELPERS & make s3 full -D P1 -D NOHELPERS -D P3 & make s4 full -D P1 -D NOHELPERS -D P3 -D P4 & 
-F="-D P1 -D NOHELPERS -D P3 -D P4"
-make s5 full $F -D P5 & make s6 lean $F -D P5 & make s7 lean $F -D P5 -D P7 & make x-nohaptic lean $F -D P5 -D NOHAPTIC & make x-nomonitor lean $F -D P5 -D NOMONITOR & make x-nopromise lean $F -D P5 -D NOPROMISE & wait
-$T/player > /dev/null & PL=$!
-sleep 1
-for r in 1 2; do for d in $B/*.app; do n=$(basename $d .app); perl -e 'alarm 28; exec @ARGV' $d/Contents/MacOS/Islet > $B/$n.$r.txt 2>&1 & W="$W $!"; done; done
-sleep 7; afplay /System/Library/Sounds/Glass.aiff &
-sleep 9; for h in $(pgrep -f nowplaying.dylib); do echo "HELPER $(ps -o command= -p $h | grep -oE '[sx][^/]*\.app') $(footprint -f bytes $h | awk '/phys_footprint:/{print int($2/1024)}')"; done | sort | awk '{k=$2;a[k]=a[k]" "$3}END{for(k in a)print "HELPER",k,a[k]}' | sort
-wait $W; kill $PL
-for f in $B/*.txt; do printf "BENCH %-14s %s\n" $(basename $f .txt) "$(cat $f)"; done
+F="-D P1 -D P5"
+make a-start lean -D P1 & make b-split lean $F -D NOHELPERS & make c-act lean $F -D NOHELPERS -D P4 & make d-relief lean $F -D NOHELPERS -D P7 & make x-audio lean $F -D NOHELPERS -D NOAUDIO & make x-monitor lean $F -D NOHELPERS -D NOMONITOR & wait $(jobs -p | grep -v "^$PP$")
+for r in 1 2 3 4; do for d in $B/*.app; do n=$(basename $d .app); perl -e 'alarm 28; exec @ARGV' $d/Contents/MacOS/Islet > $B/$n.$r.txt 2>&1 & W="$W $!"; done; done
+MallocSpaceEfficient=1 perl -e 'sleep 20' & P1=$!; MallocSpaceEfficient=1 perl -e 'use DynaLoader;DynaLoader::dl_load_file("/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote",0);sleep 20' & P2=$!
+sleep 3; for p in $P1 $P2; do echo "HELPER bare $(footprint -f bytes $p | awk '/phys_footprint:/{print int($2/1024)}')"; done
+wait $W; kill $PP
+cat $B/*.txt | head -0; for n in a-start b-split c-act d-relief x-audio x-monitor; do python3 - $n $B/$n.*.txt <<'P'
+import sys,re,statistics as st
+r={}
+for f in sys.argv[2:]:
+    for k,v in re.findall(r'(\w+)=(\d+)',open(f).read()): r.setdefault(k,[]).append(int(v))
+print('BENCH %-10s'%sys.argv[1],' '.join(f'{k}={int(st.median(v))}' for k,v in r.items()))
+P
+done

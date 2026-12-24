@@ -1,7 +1,5 @@
 import AppKit
 import CoreAudio
-import IOKit.pwr_mgt
-import notify
 
 /// What is playing, from any app. The metadata reader is a separate process that only lives while
 /// audio is running or the panel is open; an idle Mac runs nothing at all.
@@ -32,33 +30,16 @@ final class NowPlaying {
     private var failures = 0
     var panelOpen = false { didSet { if panelOpen { start(); if (art?.width ?? 208) < 208 { child?.send("a") } } else { stopSoon() } } }
 
-    #if P3
-    // Core Audio's client library costs about 0.4 MB just to say "something is playing". The audio daemon also holds a
-    // power assertion exactly while sound runs, and powerd broadcasts assertion changes for free.
-    func begin() {
-        var token: Int32 = 0
-        notify_register_dispatch("com.apple.system.powermanagement.assertions.anychange", &token, .main) { [weak self] _ in self?.audioChanged() }
-        audioChanged()
-    }
-
-    private(set) var audioRunning = false
-    private func readAudio() -> Bool {
-        var d: Unmanaged<CFDictionary>?
-        guard IOPMCopyAssertionsByProcess(&d) == kIOReturnSuccess, let all = d?.takeRetainedValue() as? [NSNumber: [[String: Any]]] else { return false }
-        return all.values.contains { $0.contains { ($0["AssertName"] as? String)?.hasPrefix("com.apple.audio.") == true } }
-    }
-    private func audioChanged() {
-        audioRunning = readAudio()
-        #if BENCH
-        print("AUDIO \(audioRunning)", terminator: " ")
-        #endif
-        audioRunning ? start() : stopSoon()
-    }
-    #else
     func begin() {
         var a = address(kAudioHardwarePropertyDefaultOutputDevice)
         AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &a, .main) { [weak self] _, _ in self?.watchDevice() }
         watchDevice()
+        for n in Self.announcers.values {
+            DistributedNotificationCenter.default().addObserver(forName: .init(n), object: nil, queue: .main) { [weak self] _ in
+                guard let self else { return }
+                if self.child == nil { self.start() } else { self.stopSoon() }
+            }
+        }
     }
 
     private func address(_ s: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
@@ -83,20 +64,30 @@ final class NowPlaying {
     }
 
     private func audioChanged() { audioRunning ? start() : stopSoon() }
-    #endif
 
-    private var wanted: Bool { panelOpen || track.playing || audioRunning }
+    /// Players that broadcast every change themselves. While one of these plays, the reader only wakes up per track.
+    private static let announcers = ["com.apple.Music": "com.apple.Music.playerInfo", "com.spotify.client": "com.spotify.client.PlaybackStateChanged"]
+
+    private var wanted: Bool {
+        if panelOpen { return true }
+        #if !NOANNOUNCE
+        if track.playing, Self.announcers[track.app] != nil { return false }
+        #endif
+        return track.playing || audioRunning
+    }
 
     private func stopSoon() {
-        guard child != nil, !wanted else { return }
+        // Sound without metadata (a call, a game) gets a minute for a player to turn up.
+        let noise = !panelOpen && !track.playing && audioRunning
+        guard child != nil, !wanted || noise else { return }
         stopWork?.cancel()
         let w = DispatchWorkItem { [weak self] in
-            guard let self, !self.wanted else { return }
+            guard let self, !self.wanted || (noise && !self.panelOpen && !self.track.playing) else { return }
             self.child?.stop()
             self.child = nil
         }
         stopWork = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: w)
+        DispatchQueue.main.asyncAfter(deadline: .now() + (noise ? 60 : 6), execute: w)
     }
 
     #if P5
@@ -149,7 +140,7 @@ final class NowPlaying {
             baseTime = CACurrentMediaTime()
             track = t
             onChange?(changed, artChanged)
-            if !t.playing { stopSoon() }
+            if !t.playing || !panelOpen { stopSoon() }
         }
     }
 
