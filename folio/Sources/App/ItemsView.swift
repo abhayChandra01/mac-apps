@@ -1,0 +1,523 @@
+import AppKit
+
+@MainActor protocol ItemsHost: AnyObject {
+    func itemsOpen(_ view: ItemsView, _ entries: [Entry])
+    func itemsSelected(_ view: ItemsView)
+    func itemsMenu(_ view: ItemsView) -> NSMenu?
+    func itemsRename(_ view: ItemsView, _ entry: Entry, to name: String)
+    func itemsDrop(_ info: NSDraggingInfo, into folder: String, _ op: NSDragOperation) -> Bool
+    func itemsSpring(_ view: ItemsView, _ entry: Entry)
+    func itemsFocused(_ view: ItemsView)
+    func itemsKey(_ view: ItemsView, _ event: NSEvent) -> Bool
+    func itemsMeasured(_ entry: Entry) -> Int64?
+}
+
+/// Draws any number of files with only as many views as fit on screen.
+/// Row positions are plain arithmetic, so 100 files and 100,000 files scroll the same.
+final class ItemsView: Box, NSDraggingSource, NSTextFieldDelegate {
+    weak var host: ItemsHost?
+    private(set) var entries: [Entry] = []
+    private(set) var selection = IndexSet()
+    private var cells: [String: ItemView] = [:]
+    private var pool: [ItemView] = []
+    private var shown: Range<Int> = 0..<0
+    var look: Look = .list
+    var folder = ""
+    var showLocation = false
+    var cut: Set<String> = []
+    var openedPath: String?
+    var active = true { didSet { if active != oldValue { repaint() } } }
+    private var lead: Int?, anchor: Int?
+    private var hover: Int?
+    private var dropIndex: Int?
+    private var springTimer: Timer?
+    private let marquee = Quiet()
+    private var editor: NSTextField?
+    private var editing: Entry?
+    private var typed = "", typedAt = Date.distantPast
+    private var largest: Int64 = 0
+
+    init() {
+        super.init()
+        marquee.cornerRadius = 4
+        marquee.isHidden = true
+        marquee.zPosition = 10
+        layer?.addSublayer(marquee)
+        registerForDraggedTypes(Drag.types)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.list)
+        setAccessibilityLabel("Files")
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    // MARK: Geometry
+
+    var rowHeight: CGFloat { Prefs.roomy ? 32 : 26 }
+    var iconSide: CGFloat { look == .grid ? CGFloat(Prefs.gridSize) : Prefs.roomy ? 20 : 18 }
+    private let pad: CGFloat = 6
+    private var cellSize: CGSize { CGSize(width: iconSide + 40, height: iconSide + 48) }
+    private var perRow: Int { look == .grid ? max(1, Int((bounds.width - 2 * pad) / cellSize.width)) : 1 }
+
+    func rect(_ i: Int) -> CGRect {
+        if look != .grid { return CGRect(x: 0, y: pad + CGFloat(i) * rowHeight, width: bounds.width, height: rowHeight) }
+        let n = perRow, stride = ((bounds.width - 2 * pad) / CGFloat(n))
+        // With few files the grid stays packed to the left instead of spreading out.
+        let step = entries.count < n ? cellSize.width : stride
+        return CGRect(x: (pad + CGFloat(i % n) * step + (step - cellSize.width) / 2).rounded(), y: pad + CGFloat(i / n) * cellSize.height,
+                      width: cellSize.width, height: cellSize.height)
+    }
+
+    private func index(at p: CGPoint) -> Int? {
+        guard !entries.isEmpty, p.y >= pad else { return nil }
+        if look != .grid {
+            let i = Int((p.y - pad) / rowHeight)
+            return i < entries.count ? i : nil
+        }
+        let row = Int((p.y - pad) / cellSize.height) * perRow
+        return (row..<min(row + perRow, entries.count)).first { row < entries.count && rect($0).insetBy(dx: 2, dy: 1).contains(p) }
+    }
+
+    private var contentHeight: CGFloat {
+        let rows = (entries.count + perRow - 1) / perRow
+        return 2 * pad + CGFloat(rows) * (look == .grid ? cellSize.height : rowHeight)
+    }
+
+    func fit() {
+        guard let clip = enclosingScrollView?.contentView else { return }
+        let size = CGSize(width: clip.bounds.width, height: 0)
+        if frame.width != size.width { setFrameSize(NSSize(width: size.width, height: frame.height)) }
+        let h = max(contentHeight, clip.bounds.height - clip.contentInsets.top - clip.contentInsets.bottom)
+        if frame.height != h { setFrameSize(NSSize(width: size.width, height: h)) }
+    }
+
+    // MARK: Data
+
+    enum Change { case none, live, enter, back, layout }
+
+    func show(_ new: [Entry], change: Change = .none) {
+        endRename(commit: false)
+        let before = cells.mapValues { $0.frame }
+        let keep = Set(selection.compactMap { $0 < entries.count ? entries[$0].path : nil })
+        let leadPath = lead.flatMap { $0 < entries.count ? entries[$0].path : nil }
+        entries = new
+        largest = entries.reduce(0) { max($0, sizeOf($1) ?? 0) }
+        selection = IndexSet()
+        lead = nil; anchor = nil; hover = nil; dropIndex = nil
+        if !keep.isEmpty {
+            for (i, e) in entries.enumerated() where keep.contains(e.path) {
+                selection.insert(i)
+                if e.path == leadPath { lead = i; anchor = i }
+            }
+            if lead == nil { lead = selection.first; anchor = lead }
+        }
+        fit()
+        shown = 0..<0
+        tile(force: true)
+        switch change {
+        case .none: break
+        case .live, .layout:
+            for (path, cell) in cells {
+                if let old = before[path] {
+                    let now = cell.frame
+                    Motion.slide(cell.layer, from: change == .layout && old.size != now.size
+                        ? CGPoint(x: old.midX - now.midX, y: old.midY - now.midY) : CGPoint(x: old.minX - now.minX, y: old.minY - now.minY))
+                } else {
+                    Motion.fade(cell.layer, from: 0, to: 1, 0.2)
+                    if before.count > 0 || entries.count == 1 { Motion.scale(cell.layer, from: change == .live ? 0.86 : 0.95) }
+                }
+            }
+        case .enter, .back:
+            Motion.fade(layer, from: 0, to: 1, 0.18)
+            if let layer, !Motion.reduced {
+                let a = Motion.spring("transform.translation.x", stiffness: 520, damping: 40)
+                a.fromValue = change == .enter ? 18 : -18
+                a.toValue = 0
+                layer.add(a, forKey: "enter")
+            }
+        }
+        if keep.count != selection.count { host?.itemsSelected(self) }
+    }
+
+    /// Lays out the rows in view and recycles the rest.
+    func tile(force: Bool = false) {
+        guard let clip = enclosingScrollView?.contentView else { return }
+        let vis = clip.bounds
+        let n = perRow, h = look == .grid ? cellSize.height : rowHeight
+        let first = max(0, Int((vis.minY - pad) / h) - 1) * n
+        let last = min(entries.count, (Int((vis.maxY - pad) / h) + 2) * n)
+        let range = first < last ? first..<last : 0..<0
+        if range == shown && !force { return }
+        shown = range
+        var next: [String: ItemView] = [:]
+        next.reserveCapacity(range.count)
+        var missing: [(Int, String)] = []
+        for i in range {
+            let p = entries[i].path
+            if let c = cells.removeValue(forKey: p) { next[p] = c; setUp(c, i) } else { missing.append((i, p)) }
+        }
+        for c in cells.values { retire(c) }
+        for (i, p) in missing {
+            let c = pool.popLast() ?? ItemView()
+            if c.superview == nil { addSubview(c) }
+            c.isHidden = false
+            next[p] = c
+            setUp(c, i)
+        }
+        cells = next
+        // Keep a few spares for scrolling and let the rest go.
+        while pool.count > 24 { pool.removeLast().removeFromSuperview() }
+    }
+
+    private func retire(_ c: ItemView) { c.recycle(); c.isHidden = true; pool.append(c) }
+
+    private func sizeOf(_ e: Entry) -> Int64? { e.isFolder ? host?.itemsMeasured(e) : e.size }
+
+    private func setUp(_ c: ItemView, _ i: Int) {
+        let e = entries[i], r = rect(i)
+        if c.frame != r { c.frame = r }
+        let bytes = sizeOf(e)
+        let share = Prefs.folderSizes && largest > 0 && look == .list ? CGFloat(Double(bytes ?? 0) / Double(largest)) : 0
+        c.configure(e, look: look, iconSide: iconSide, location: showLocation ? Format.short(e.parent) : nil,
+                    measured: e.isFolder ? bytes : nil, share: share, state: state(i))
+    }
+
+    private func state(_ i: Int) -> RowState {
+        let sel = selection.contains(i)
+        let path = cut.isEmpty && openedPath == nil ? "" : entries[i].path
+        return RowState(selected: sel, joinsAbove: sel && selection.contains(i - 1), joinsBelow: sel && selection.contains(i + 1),
+                        active: active, cut: cut.contains(path), hover: hover == i && !sel, dropTarget: dropIndex == i, opened: openedPath == path && !path.isEmpty)
+    }
+
+    func repaint() { for i in shown where i < entries.count { cells[entries[i].path]?.set(state(i)) } }
+    func reconfigure() { shown = 0..<0; fit(); tile(force: true) }
+    func refreshTags() { cells.values.forEach { $0.refreshTags() } }
+    func measuredChanged() {
+        largest = entries.reduce(0) { max($0, sizeOf($1) ?? 0) }
+        for i in shown where i < entries.count { if let c = cells[entries[i].path] { setUp(c, i) } }
+    }
+    override func applyTheme() {
+        marquee.backgroundColor = T.accent.withAlphaComponent(0.13).cgColor
+        marquee.borderColor = T.accent.withAlphaComponent(0.35).cgColor
+        marquee.borderWidth = 0.5
+    }
+    override func viewDidChangeBackingProperties() { super.viewDidChangeBackingProperties(); cells.values.forEach { $0.applyTheme() } }
+
+    /// Drops every view, for panes that are not on screen.
+    func unload() { cells.values.forEach { $0.removeFromSuperview() }; pool.forEach { $0.removeFromSuperview() }; cells = [:]; pool = []; shown = 0..<0; entries = []; selection = [] }
+
+    // MARK: Selection
+
+    var selected: [Entry] { selection.compactMap { $0 < entries.count ? entries[$0] : nil } }
+
+    func select(_ s: IndexSet, lead: Int? = nil, scroll: Bool = true) {
+        let changed = s != selection
+        selection = s
+        if let l = lead { self.lead = l; if scroll { reveal(l) } }
+        repaint()
+        if changed { host?.itemsSelected(self); NSAccessibility.post(element: self, notification: .selectedChildrenChanged) }
+    }
+
+    func select(names: Set<String>, reveal show: Bool = true) {
+        let s = IndexSet(entries.indices.filter { names.contains(entries[$0].name) })
+        anchor = s.first
+        select(s, lead: s.first, scroll: show)
+    }
+
+    func reveal(_ i: Int) {
+        guard i < entries.count else { return }
+        scrollToVisible(rect(i).insetBy(dx: 0, dy: -pad))
+        tile()
+    }
+
+    override func selectAll(_ sender: Any?) { select(IndexSet(entries.indices)) }
+    func deselect() { select(IndexSet()) }
+    func invert() { select(IndexSet(entries.indices).subtracting(selection)) }
+
+    func cell(for e: Entry) -> ItemView? { cells[e.path] }
+
+    private func move(_ d: Int, extend: Bool) {
+        guard !entries.isEmpty else { return }
+        let from = lead ?? (d > 0 ? -1 : entries.count)
+        var to = from + d
+        if abs(d) > 1 && (to < 0 || to >= entries.count) {
+            // Moving down from the second-to-last grid row lands on the last file.
+            if d > 0 && from / perRow < (entries.count - 1) / perRow { to = entries.count - 1 } else if look == .grid && abs(d) == perRow { return }
+        }
+        to = max(0, min(entries.count - 1, to))
+        if extend, let a = anchor { select(IndexSet(min(a, to)...max(a, to)), lead: to) } else { anchor = to; select(IndexSet(integer: to), lead: to) }
+    }
+
+    // MARK: Keyboard
+
+    override var acceptsFirstResponder: Bool { true }
+    override func becomeFirstResponder() -> Bool { host?.itemsFocused(self); return true }
+
+    override func keyDown(with e: NSEvent) {
+        if host?.itemsKey(self, e) == true { return }
+        let mods = e.modifierFlags.intersection([.command, .shift, .option, .control])
+        let shift = mods.contains(.shift), plain = mods.subtracting(.shift).isEmpty
+        let page = max(1, Int(visibleRect.height / (look == .grid ? cellSize.height : rowHeight)) - 1) * perRow
+        switch (e.keyCode, plain) {
+        case (125, true): move(perRow, extend: shift)
+        case (126, true): move(-perRow, extend: shift)
+        case (124, true) where look == .grid: move(1, extend: shift)
+        case (123, true) where look == .grid: move(-1, extend: shift)
+        case (121, _): move(page, extend: shift)
+        case (116, _): move(-page, extend: shift)
+        case (115, _): if !entries.isEmpty { move(-entries.count, extend: shift); reveal(0) }
+        case (119, _): if !entries.isEmpty { move(entries.count, extend: shift); reveal(entries.count - 1) }
+        case (36, true), (76, true): if selection.count == 1, let i = selection.first { beginRename(i) }
+        case (53, true): deselect()
+        default:
+            guard mods.subtracting(.shift).isEmpty, let c = e.characters, let s = c.unicodeScalars.first, s.value >= 32, s.value < 0xF700, s.value != 127 else {
+                super.keyDown(with: e); return
+            }
+            typeSelect(c)
+        }
+    }
+
+    private func typeSelect(_ c: String) {
+        let now = Date()
+        typed = now.timeIntervalSince(typedAt) < 0.9 ? typed + c.lowercased() : c.lowercased()
+        typedAt = now
+        guard let i = entries.firstIndex(where: { $0.name.lowercased().hasPrefix(typed) }) else { return }
+        anchor = i
+        select(IndexSet(integer: i), lead: i)
+    }
+
+    // MARK: Mouse
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+    }
+    override func mouseMoved(with e: NSEvent) { setHover(index(at: convert(e.locationInWindow, from: nil))) }
+    override func mouseExited(with e: NSEvent) { setHover(nil) }
+    private func setHover(_ i: Int?) { if i != hover { hover = i; repaint() } }
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func mouseDown(with e: NSEvent) {
+        endRename(commit: true)
+        window?.makeFirstResponder(self)
+        let p = convert(e.locationInWindow, from: nil), hit = index(at: p)
+        let cmd = e.modifierFlags.contains(.command), shift = e.modifierFlags.contains(.shift)
+        guard let i = hit else {
+            if !cmd && !shift { deselect() }
+            track(from: p, base: cmd || shift ? selection : IndexSet())
+            return
+        }
+        if e.clickCount == 2 && !cmd && !shift { host?.itemsOpen(self, [entries[i]]); return }
+        let was = selection.contains(i)
+        if shift, let a = anchor {
+            select(IndexSet(min(a, i)...max(a, i)), lead: i, scroll: false)
+        } else if cmd {
+            anchor = i
+            var s = selection
+            if was { s.remove(i) } else { s.insert(i) }
+            select(s, lead: i, scroll: false)
+        } else if !was {
+            anchor = i
+            select(IndexSet(integer: i), lead: i, scroll: false)
+        }
+        let cell = cells[entries[i].path]
+        let onFile = was || cell.map { $0.grabFrame.contains($0.convert(p, from: self)) } ?? true
+        // Wait to see whether this is a click or a drag.
+        while let n = window?.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
+            let q = convert(n.locationInWindow, from: nil)
+            if n.type == .leftMouseUp {
+                if was && !cmd && !shift && selection.count > 1 { anchor = i; select(IndexSet(integer: i), lead: i, scroll: false) }
+                return
+            }
+            if hypot(q.x - p.x, q.y - p.y) > 4 {
+                if onFile && selection.contains(i) { startDrag(e) } else { track(from: p, base: IndexSet()) }
+                return
+            }
+        }
+    }
+
+    /// Selection box.
+    private func track(from start: CGPoint, base: IndexSet) {
+        NSEvent.startPeriodicEvents(afterDelay: 0.1, withPeriod: 0.03)
+        defer { NSEvent.stopPeriodicEvents(); marquee.isHidden = true }
+        var last: NSEvent?
+        while let n = window?.nextEvent(matching: [.leftMouseDragged, .leftMouseUp, .periodic]) {
+            if n.type == .leftMouseUp { return }
+            if n.type == .leftMouseDragged { last = n }
+            guard let l = last else { continue }
+            _ = autoscroll(with: l)
+            let q = convert(l.locationInWindow, from: nil)
+            let box = CGRect(x: min(start.x, q.x), y: min(start.y, q.y), width: abs(q.x - start.x), height: abs(q.y - start.y))
+            guard box.width + box.height > 4 else { continue }
+            marquee.isHidden = false
+            marquee.frame = box.intersection(bounds)
+            var hit = IndexSet()
+            let h = look == .grid ? cellSize.height : rowHeight
+            let a = max(0, Int((box.minY - pad) / h)) * perRow, b = min(entries.count, (Int(max(0, box.maxY - pad) / h) + 1) * perRow)
+            if a < b { for i in a..<b where look != .grid || rect(i).insetBy(dx: 10, dy: 8).intersects(box) { hit.insert(i) } }
+            select(base.symmetricDifference(hit), lead: hit.first ?? lead, scroll: false)
+            tile()
+        }
+    }
+
+    override func menu(for e: NSEvent) -> NSMenu? {
+        window?.makeFirstResponder(self)
+        if let i = index(at: convert(e.locationInWindow, from: nil)) {
+            if !selection.contains(i) { anchor = i; select(IndexSet(integer: i), lead: i, scroll: false) }
+        } else { deselect() }
+        return host?.itemsMenu(self)
+    }
+
+    // MARK: Rename
+
+    func beginRename(_ i: Int) {
+        guard i < entries.count else { return }
+        endRename(commit: true)
+        reveal(i)
+        guard let c = cells[entries[i].path] else { return }
+        let e = entries[i]
+        let f = NSTextField(string: e.name)
+        f.font = Txt.body
+        f.alignment = look == .grid ? .center : .left
+        f.focusRingType = .none
+        f.isBordered = false
+        f.drawsBackground = true
+        f.backgroundColor = NSColor(cgColor: T.raised) ?? .textBackgroundColor
+        f.wantsLayer = true
+        f.layer?.cornerRadius = 6
+        f.layer?.borderWidth = 1.5
+        f.layer?.borderColor = T.accent.withAlphaComponent(0.7).cgColor
+        f.cell?.usesSingleLineMode = true
+        f.cell?.isScrollable = true
+        f.delegate = self
+        f.frame = c.nameFrame.offsetBy(dx: c.frame.minX, dy: c.frame.minY).insetBy(dx: look == .grid ? -10 : 0, dy: 1.5)
+        addSubview(f)
+        editor = f
+        editing = e
+        window?.makeFirstResponder(f)
+        let stem = Paths.split(e.name, isDir: e.isFolder).stem
+        f.currentEditor()?.selectedRange = NSRange(location: 0, length: (stem as NSString).length)
+        Motion.fade(f.layer, from: 0, to: 1, 0.1)
+    }
+
+    var isRenaming: Bool { editor != nil }
+
+    func endRename(commit: Bool) {
+        guard let f = editor, let e = editing else { return }
+        let text = f.stringValue
+        editor = nil; editing = nil
+        f.delegate = nil
+        let focused = f.currentEditor() != nil
+        f.removeFromSuperview()
+        if focused { window?.makeFirstResponder(self) }
+        if commit && text != e.name { host?.itemsRename(self, e, to: text) }
+    }
+    func controlTextDidEndEditing(_ n: Notification) { endRename(commit: true) }
+    func control(_ c: NSControl, textView: NSTextView, doCommandBy s: Selector) -> Bool {
+        if s == #selector(NSResponder.cancelOperation(_:)) { endRename(commit: false); return true }
+        if s == #selector(NSResponder.insertNewline(_:)) { endRename(commit: true); return true }
+        return false
+    }
+
+    // MARK: Drag out
+
+    private func startDrag(_ e: NSEvent) {
+        var items: [NSDraggingItem] = []
+        for i in selection {
+            let entry = entries[i]
+            let item = NSDraggingItem(pasteboardWriter: entry.url as NSURL)
+            if let c = cells[entry.path] {
+                let (img, r) = c.dragImage()
+                item.setDraggingFrame(r.offsetBy(dx: c.frame.minX, dy: c.frame.minY), contents: img)
+            } else {
+                item.setDraggingFrame(rect(i), contents: nil)
+            }
+            items.append(item)
+        }
+        guard !items.isEmpty else { return }
+        let s = beginDraggingSession(with: items, event: e, source: self)
+        s.draggingFormation = .pile
+        s.animatesToStartingPositionsOnCancelOrFail = true
+    }
+    func draggingSession(_ s: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        context == .withinApplication ? [.copy, .move, .generic] : [.copy, .move, .link, .generic, .delete]
+    }
+    func draggingSession(_ s: NSDraggingSession, endedAt p: NSPoint, operation: NSDragOperation) {
+        // The Dock's Trash reports a delete and leaves the moving to us.
+        if operation == .delete { NSApp.sendAction(#selector(PaneView.moveToTrash(_:)), to: nil, from: self) }
+    }
+
+    // MARK: Drag in
+
+    override func draggingEntered(_ i: NSDraggingInfo) -> NSDragOperation { draggingUpdated(i) }
+    override func draggingUpdated(_ info: NSDraggingInfo) -> NSDragOperation {
+        let p = convert(info.draggingLocation, from: nil)
+        let vis = visibleRect
+        if p.y > vis.maxY - 26 && vis.maxY < bounds.maxY { scroll(NSPoint(x: 0, y: min(bounds.maxY - vis.height, vis.minY + 10))) }
+        if p.y < vis.minY + 26 && vis.minY > 0 { scroll(NSPoint(x: 0, y: max(0, vis.minY - 10))) }
+        var target: Int?
+        if let i = index(at: p), entries[i].isFolder, !Drag.paths(info).contains(entries[i].path) { target = i }
+        setDrop(target)
+        return Drag.operation(info, into: target.map { entries[$0].path } ?? folder)
+    }
+    private func setDrop(_ i: Int?) {
+        guard i != dropIndex else { return }
+        dropIndex = i
+        repaint()
+        springTimer?.invalidate()
+        guard let i else { return }
+        // Hold over a folder to open it.
+        springTimer = Timer.scheduledTimer(withTimeInterval: 0.8, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.dropIndex == i, i < self.entries.count else { return }
+                let e = self.entries[i]
+                self.setDrop(nil)
+                self.host?.itemsSpring(self, e)
+            }
+        }
+        RunLoop.main.add(springTimer!, forMode: .eventTracking)
+    }
+    override func draggingExited(_ i: NSDraggingInfo?) { setDrop(nil) }
+    override func draggingEnded(_ i: NSDraggingInfo) { setDrop(nil) }
+    override func performDragOperation(_ info: NSDraggingInfo) -> Bool {
+        let target = dropIndex.flatMap { $0 < entries.count ? entries[$0] : nil }
+        let into = target?.path ?? folder
+        let op = Drag.operation(info, into: into)
+        setDrop(nil)
+        guard op != [], host?.itemsDrop(info, into: into, op) == true else { return false }
+        if let t = target { cells[t.path]?.gulp() }
+        return true
+    }
+
+    override func accessibilityChildren() -> [Any]? { shown.compactMap { $0 < entries.count ? cells[entries[$0].path] : nil } }
+}
+
+/// Shared drag rules for rows, tabs, the sidebar and the path bar.
+@MainActor enum Drag {
+    static let types: [NSPasteboard.PasteboardType] = [.fileURL] + NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) }
+    private static var sequence = -1, cached: Set<String> = [], ordered: [String] = []
+
+    /// Reading the pasteboard is slow, so it happens once per drag.
+    private static func load(_ info: NSDraggingInfo) {
+        guard info.draggingSequenceNumber != sequence else { return }
+        sequence = info.draggingSequenceNumber
+        let urls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        ordered = urls.map(\.path)
+        cached = Set(ordered)
+    }
+    static func paths(_ info: NSDraggingInfo) -> Set<String> { load(info); return cached }
+    static func list(_ info: NSDraggingInfo) -> [String] { load(info); return ordered }
+
+    /// Same disk moves, another disk copies. Option always copies and Command always moves.
+    static func operation(_ info: NSDraggingInfo, into folder: String) -> NSDragOperation {
+        let list = list(info), mask = info.draggingSourceOperationMask
+        if folder.isEmpty { return [] }
+        if list.isEmpty { return .copy }
+        if cached.contains(folder) || cached.contains(where: { Paths.isInside(folder, $0) }) { return [] }
+        if mask == .copy { return .copy }
+        let home = list.allSatisfy { Paths.parent($0) == folder }
+        if mask.contains(.move) && (Paths.device(list[0]) == Paths.device(folder) || !mask.contains(.copy)) { return home ? [] : .move }
+        if mask.contains(.copy) { return .copy }
+        return mask.contains(.generic) && !home ? .move : []
+    }
+}

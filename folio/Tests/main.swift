@@ -1,0 +1,222 @@
+import Foundation
+
+// A plain executable, so the tests need nothing but the compiler. Works in a scratch folder.
+var failures = 0, checks = 0
+func check(_ ok: Bool, _ what: String, line: Int = #line) {
+    checks += 1
+    if !ok { failures += 1; print("FAIL line \(line): \(what)") }
+}
+let fm = FileManager.default
+let root = Paths.real(NSTemporaryDirectory()) + "/folio-tests-" + UUID().uuidString
+try fm.createDirectory(atPath: root, withIntermediateDirectories: true)
+func dir(_ p: String) -> String { let d = root + "/" + p; try! fm.createDirectory(atPath: d, withIntermediateDirectories: true); return d }
+@discardableResult func file(_ p: String, _ s: String = "x") -> String {
+    let f = p.hasPrefix("/") ? p : root + "/" + p
+    try! fm.createDirectory(atPath: Paths.parent(f), withIntermediateDirectories: true)
+    try! s.write(toFile: f, atomically: false, encoding: .utf8)
+    return f
+}
+func read(_ p: String) -> String? { try? String(contentsOfFile: p, encoding: .utf8) }
+func names(_ d: String) -> [String] { ((try? fm.contentsOfDirectory(atPath: d)) ?? []).sorted() }
+func clean(_ d: String) -> Bool { !names(d).contains { $0.hasPrefix(FileJob.tempPrefix) } }
+
+// MARK: Reading folders
+do {
+    let d = dir("scan")
+    file("scan/b.txt", "hello"); file("scan/.hidden"); file("scan/é ü.pdf"); _ = dir("scan/Sub.folder"); _ = dir("scan/Tool.app")
+    symlink(d + "/Sub.folder", d + "/link"); symlink("/nowhere", d + "/broken")
+    let all = try Scan.list(d, hidden: true), seen = try Scan.list(d, hidden: false)
+    check(all.count == 7 && seen.count == 6, "counts \(all.count) \(seen.count)")
+    let by = Dictionary(uniqueKeysWithValues: all.map { ($0.name, $0) })
+    check(by["b.txt"]?.size == 5 && by["b.txt"]?.kind == .text, "size and kind")
+    check(by["é ü.pdf"] != nil || by["é ü.pdf".decomposedStringWithCanonicalMapping] != nil, "accented name")
+    check(by["Sub.folder"]?.isFolder == true && by["Tool.app"]?.isFolder == false && by["Tool.app"]?.kind == .app, "packages are not folders")
+    check(by["link"]?.isFolder == true && by["link"]?.isLink == true && by["broken"]?.isFolder == false, "links")
+    check(abs((by["b.txt"]?.modified ?? 0) - Int64(Date().timeIntervalSince1970)) < 60, "modified date")
+    check(Scan.stat(d + "/b.txt")?.size == 5 && Scan.stat(d + "/none") == nil, "stat")
+    check((try? Scan.list(root + "/missing", hidden: false)) == nil, "missing folder throws")
+    check(Scan.measure(d).bytes >= 5, "measure")
+}
+
+// MARK: Sorting and names
+do {
+    check(Sorter.natural("file 9", "File 10") < 0 && Sorter.natural("a", "B") < 0 && Sorter.natural("a2", "a02b") < 0 && Sorter.natural("a", "a") == 0, "natural order")
+    func e(_ n: String, _ s: Int64 = 0, folder: Bool = false) -> Entry { Entry(name: n, parent: "/t", size: s, modified: s, created: 0, inode: 0, bits: folder ? Entry.dir : 0, kind: folder ? .folder : Kind.of(ext: Paths.ext(n))) }
+    let list = [e("zeta.txt", 3), e("Élan.txt", 1), e("file10", 2), e("file2", 9), e("apps", folder: true), e("eagle", 4)]
+    check(Sorter.sort(list, by: SortOrder()).map(\.name) == ["apps", "eagle", "Élan.txt", "file2", "file10", "zeta.txt"], "by name")
+    check(Sorter.sort(list, by: SortOrder(key: .size, ascending: false)).map(\.name).prefix(3) == ["apps", "file2", "eagle"], "by size")
+    check(Paths.split("a.b.png", isDir: false) == ("a.b", ".png") && Paths.split("x.tar.gz", isDir: false) == ("x", ".tar.gz") && Paths.split(".zshrc", isDir: false) == (".zshrc", "") && Paths.split("v1.2", isDir: true) == ("v1.2", ""), "split")
+    let d = dir("free"); file("free/a.txt"); file("free/a 2.txt"); file("free/a copy.txt")
+    check(Paths.freeName("a.txt", in: d, isDir: false) == "a 3.txt" && Paths.freeName("a 2.txt", in: d, isDir: false) == "a 3.txt" && Paths.freeName("new", in: d, isDir: false) == "new", "free name")
+    check(Paths.freeName("a.txt", in: d, isDir: false, copyStyle: true) == "a copy 2.txt", "copy name")
+}
+
+// MARK: Copy and move
+do {
+    let a = dir("cm/a"), b = dir("cm/b")
+    file("cm/a/one.txt", "1"); file("cm/a/tree/deep/x.txt", "deep"); symlink("one.txt", a + "/ln")
+    chmod(a + "/one.txt", 0o640)
+    var j = FileJob(.copy, [a + "/one.txt", a + "/tree", a + "/ln"], to: b); j.run()
+    check(j.errors.isEmpty && read(b + "/one.txt") == "1" && read(b + "/tree/deep/x.txt") == "deep" && clean(b), "copy \(j.errors)")
+    check((try? fm.destinationOfSymbolicLink(atPath: b + "/ln")) == "one.txt", "link copied as a link")
+    var s = stat(); stat(b + "/one.txt", &s); check(s.st_mode & 0o777 == 0o640, "permissions kept")
+    let u = FileActions.undo(j.undoRecord!)
+    check(names(b).isEmpty && u.errors.isEmpty, "undo copy")
+    let r = FileActions.undo(u.redo!)
+    check(read(b + "/tree/deep/x.txt") == "deep" && r.errors.isEmpty, "redo copy")
+
+    j = FileJob(.copy, [a + "/one.txt"], to: a); j.run()
+    check(names(a).contains("one copy.txt"), "same folder copy")
+    j = FileJob(.move, [a + "/one.txt"], to: a); j.run()
+    check(j.steps.isEmpty && read(a + "/one.txt") == "1", "same folder move does nothing")
+    j = FileJob(.move, [a + "/tree"], to: a + "/tree/deep"); j.run()
+    check(!j.errors.isEmpty && read(a + "/tree/deep/x.txt") == "deep", "no move into itself")
+    symlink(a + "/tree/deep", root + "/cm/alias")
+    j = FileJob(.copy, [a + "/tree"], to: root + "/cm/alias"); j.run()
+    check(!j.errors.isEmpty && names(a + "/tree/deep") == ["x.txt"], "no copy into itself through a link")
+    j = FileJob(.move, [root + "/cm/gone"], to: b); j.run()
+    check(j.errors.count == 1, "missing source reports")
+}
+
+// MARK: Conflicts
+do {
+    func setUp() -> (String, String) {
+        try? fm.removeItem(atPath: root + "/cf")
+        file("cf/a/f.txt", "new"); file("cf/b/f.txt", "old"); file("cf/a/d/1", "new1"); file("cf/a/d/2", "new2"); file("cf/b/d/1", "old1"); file("cf/b/d/3", "old3")
+        return (root + "/cf/a", root + "/cf/b")
+    }
+    func job(_ m: FileJob.Mode, _ c: ConflictChoice, _ f: [String]) -> (FileJob, String, String) {
+        let (a, b) = setUp()
+        let j = FileJob(m, f.map { a + "/" + $0 }, to: b)
+        j.resolve = { _ in (c, true) }
+        j.run()
+        return (j, a, b)
+    }
+    var (j, a, b) = job(.copy, .keepBoth, ["f.txt"])
+    check(read(b + "/f.txt") == "old" && read(b + "/f 2.txt") == "new", "keep both")
+    (j, a, b) = job(.copy, .skip, ["f.txt"])
+    check(read(b + "/f.txt") == "old" && names(b).count == 2 && j.steps.isEmpty, "skip")
+    for m in [FileJob.Mode.copy, .move] {
+        (j, a, b) = job(m, .replace, ["f.txt"])
+        check(read(b + "/f.txt") == "new" && Paths.exists(a + "/f.txt") == (m == .copy) && clean(b), "replace \(m)")
+        let u = FileActions.undo(j.undoRecord!)
+        check(read(b + "/f.txt") == "old" && read(a + "/f.txt") == "new", "undo replace \(m) \(u.errors)")
+    }
+    (j, a, b) = job(.copy, .cancel, ["f.txt", "d"])
+    check(j.isCancelled && j.steps.isEmpty && read(b + "/f.txt") == "old", "cancel")
+    (j, a, b) = job(.move, .merge, ["d"])
+    // Inside the merge, file clashes can't merge, so both are kept.
+    check(read(b + "/d/1") == "old1" && read(b + "/d/1 2") == "new1" && read(b + "/d/2") == "new2" && read(b + "/d/3") == "old3" && !Paths.exists(a + "/d"), "merge \(names(b + "/d"))")
+    _ = FileActions.undo(j.undoRecord!)
+    check(names(b + "/d") == ["1", "3"] && read(a + "/d/1") == "new1", "undo merge")
+    file("nest/x/x/keep.txt", "k")
+    let n = FileJob(.move, [root + "/nest/x/x"], to: root + "/nest"); n.resolve = { _ in (.replace, true) }; n.run()
+    check(!n.errors.isEmpty && read(root + "/nest/x/x/keep.txt") == "k", "never replaces the folder that holds the source")
+}
+
+// MARK: Rename
+do {
+    let d = dir("rn"); file("rn/a", "A"); file("rn/b", "B"); file("rn/c", "C")
+    let u = try FileActions.renameAll([(d + "/a", d + "/b"), (d + "/b", d + "/a"), (d + "/c", d + "/C")])
+    check(read(d + "/a") == "B" && read(d + "/b") == "A" && names(d).contains("C"), "swap and case \(names(d))")
+    _ = FileActions.undo(u)
+    check(read(d + "/a") == "A" && read(d + "/b") == "B" && names(d).contains("c"), "undo swap \(names(d))")
+    file("rn/z", "Z")
+    check((try? FileActions.renameAll([(d + "/a", d + "/q"), (d + "/b", d + "/z")])) == nil && read(d + "/a") == "A" && read(d + "/z") == "Z", "failed batch rolls back")
+    check((try? FileActions.rename(d + "/a", to: "b")) == nil && read(d + "/b") == "B", "rename never overwrites")
+    check((try? FileActions.rename(d + "/a", to: "x/y")) == nil && (try? FileActions.rename(d + "/a", to: "..")) == nil, "bad names")
+    var r = RenameRule(); r.find = "IMG"; r.with = "Trip"
+    check(r.apply([("IMG_1.jpg", false), ("img 2.JPG", false)]) == ["Trip_1.jpg", "Trip 2.JPG"], "replace rule")
+    r.useRegex = true; r.find = "(\\d+)"; r.with = "<$1>"
+    check(r.apply([("a12.txt", false)]) == ["a<12>.txt"], "pattern rule")
+    r.find = "("; check(r.apply([("a", false)]) == ["a"], "broken pattern leaves names alone")
+    r = RenameRule(); r.mode = .number; r.base = "Shot"; r.start = 9; r.digits = 2
+    check(r.apply([("a.png", false), ("b.png", false)]) == ["Shot 09.png", "Shot 10.png"], "number rule")
+    check(RenameRule.problems(old: ["a", "b"], new: ["c", "C"], existing: ["a", "b"]) == [0, 1] && RenameRule.problems(old: ["a"], new: ["z"], existing: ["a", "Z"]) == [0] && RenameRule.problems(old: ["a", "b"], new: ["b", "a"], existing: ["a", "b"]).isEmpty, "problems")
+}
+
+// MARK: Create, trash, archives
+do {
+    let d = dir("mk")
+    let f1 = try FileActions.makeFolder(in: d), f2 = try FileActions.makeFolder(in: d)
+    check(Paths.name(f1.path) == "New Folder" && Paths.name(f2.path) == "New Folder 2", "new folder")
+    let t = try FileActions.makeFile(in: d, contents: Data("hi".utf8))
+    check(read(t.path) == "hi", "new file")
+    let tr = FileActions.trash([t.path])
+    check(tr.errors.isEmpty && !Paths.exists(t.path), "trash \(tr.errors)")
+    _ = FileActions.undo(tr.undo!)
+    check(read(t.path) == "hi", "put back")
+    file("mk/-odd name.txt", "odd"); file("mk/box/in.txt", "in")
+    let one = try FileActions.compress([d + "/box"]), two = try FileActions.compress([d + "/-odd name.txt", d + "/box"])
+    check(names(d).contains("box.zip") && names(d).contains("Archive.zip") && clean(d), "compress")
+    let x1 = try FileActions.extract(one.path), x2 = try FileActions.extract(two.path)
+    check(read(x1.path + "/in.txt") == "in" && Paths.name(x1.path) == "box 2", "extract one \(x1.path)")
+    check(read(x2.path + "/-odd name.txt") == "odd" && Paths.name(x2.path) == "Archive" && clean(d), "extract many \(x2.path) \(names(x2.path))")
+    file("mk/bad.zip", "not a zip")
+    check((try? FileActions.extract(d + "/bad.zip")) == nil && clean(d), "damaged archive")
+}
+
+// MARK: Search
+do {
+    let d = dir("se")
+    file("se/Invoice March.pdf", String(repeating: "x", count: 3000)); file("se/a/b/old-invoice.txt"); file("se/a/invoicing.app/Contents/invoice.txt"); file("se/a/pic.png")
+    func run(_ s: String) -> [String] {
+        var out: [String] = []; let l = NSLock()
+        Searcher(root: d).run(Query(s), hidden: false) { b in l.lock(); out += b.map(\.name); l.unlock() }
+        return out.sorted()
+    }
+    check(run("invoice") == ["Invoice March.pdf", "old-invoice.txt"], "name search \(run("invoice"))")
+    check(run("kind:image") == ["pic.png"] && run("invoice >2kb") == ["Invoice March.pdf"] && run("ext:txt") == ["old-invoice.txt"], "filters")
+    check(Query.match("inv", "Invoice")! > Query.match("inv", "old-invoice")! && Query.match("inv", "old-invoice")! > Query.match("nvo", "invoice")!, "ranking")
+    check(Query.fuzzy("dwn", "Downloads") != nil && Query.fuzzy("xyz", "Downloads") == nil, "fuzzy")
+    check(Query.bytes("1.5gb") == 1_500_000_000 && Query.bytes("x") == nil && Query("> <").terms.count == 2, "sizes")
+}
+
+// MARK: Treemap
+do {
+    let r = Treemap.layout([6, 6, 4, 3, 2, 2, 1], in: CGRect(x: 0, y: 0, width: 600, height: 400))
+    check(abs(r.reduce(0) { $0 + $1.width * $1.height } - 240_000) < 1 && abs(r[0].width * r[0].height - 60_000) < 1, "areas")
+    check(r.allSatisfy { $0.minX >= -0.01 && $0.maxX <= 600.01 && $0.minY >= -0.01 && $0.maxY <= 400.01 }, "bounds")
+}
+
+// MARK: Another disk
+if CommandLine.arguments.count > 1 {
+    for disk in CommandLine.arguments.dropFirst() {
+        let src = dir("disk-src"); file("disk-src/t/n/x.txt", "deep"); file("disk-src/big.bin", String(repeating: "0123456789", count: 700_000))
+        var j = FileJob(.copy, [src + "/t", src + "/big.bin"], to: disk)
+        var last = FileJob.Progress(); j.onProgress = { last = $0 }
+        j.run()
+        check(j.errors.isEmpty && read(disk + "/t/n/x.txt") == "deep" && Scan.stat(disk + "/big.bin")?.size == 7_000_000 && last.done == last.total && last.total > 7_000_000, "copy to \(disk) \(j.errors) \(last)")
+        check(clean(disk), "no leftovers on \(disk)")
+        j = FileJob(.move, [src + "/t"], to: disk); j.resolve = { _ in (.keepBoth, true) }; j.run()
+        check(j.errors.isEmpty && read(disk + "/t 2/n/x.txt") == "deep" && !Paths.exists(src + "/t"), "move to \(disk) \(j.errors)")
+        let u = FileActions.undo(j.undoRecord!)
+        check(read(src + "/t/n/x.txt") == "deep", "undo move from \(disk) \(u.errors)")
+        j = FileJob(.copy, [src + "/big.bin"], to: disk); j.resolve = { _ in (.replace, true) }; j.onProgress = { [unowned j] p in if p.done > 0 { j.cancel() } }
+        j.run()
+        check(Scan.stat(disk + "/big.bin")?.size == 7_000_000 && clean(disk), "stopping a replace keeps the old file")
+        file("disk-src/huge.bin", ""); truncate(src + "/huge.bin", 40_000_000_000)
+        j = FileJob(.move, [src + "/huge.bin"], to: disk); j.run()
+        check(!j.errors.isEmpty && Paths.exists(src + "/huge.bin") && !Paths.exists(disk + "/huge.bin"), "full disk is refused up front")
+        unlink(src + "/huge.bin")
+    }
+}
+
+// MARK: Speed
+do {
+    let d = dir("many")
+    for i in 0..<20_000 { close(open(d + "/file \(i).txt", O_CREAT | O_WRONLY, 0o644)) }
+    let t0 = DispatchTime.now().uptimeNanoseconds
+    let l = try Scan.list(d, hidden: false)
+    let t1 = DispatchTime.now().uptimeNanoseconds
+    let s = Sorter.sort(l, by: SortOrder())
+    let t2 = DispatchTime.now().uptimeNanoseconds
+    let old = try fm.contentsOfDirectory(at: URL(fileURLWithPath: d), includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey, .isDirectoryKey]).map { try $0.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey, .isDirectoryKey]) }
+    let t3 = DispatchTime.now().uptimeNanoseconds
+    check(s.count == 20_000 && s[10].name == "file 10.txt" && old.count == 20_000, "20,000 files")
+    print("speed 20k files: read \((t1 - t0) / 1_000_000) ms, sort \((t2 - t1) / 1_000_000) ms, FileManager read \((t3 - t2) / 1_000_000) ms")
+}
+
+try? fm.removeItem(atPath: root)
+print("\(checks - failures) of \(checks) checks passed")
+exit(failures == 0 ? 0 : 1)
