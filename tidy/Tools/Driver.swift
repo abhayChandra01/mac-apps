@@ -96,6 +96,37 @@ import AppKit
         await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in DispatchQueue.global().async { f(); c.resume() } }
     }
 
+    static func row(_ n: String) -> CGPoint {
+        guard let i = pane.items.entries.firstIndex(where: { $0.name == n }) else {
+            check(false, "\(n) should be listed in \(pane.folder), which shows \(pane.items.folder): \(pane.items.entries.map(\.name))")
+            return screen(pane.items, 10, pane.items.bounds.maxY - 4)
+        }
+        let r = pane.items.rect(i)
+        return screen(pane.items, r.minX + 60, r.midY)
+    }
+
+    /// Repeats drags, undo and the split view quickly, to catch faults that only show up now and then.
+    static func stress() async {
+        let home = NSHomeDirectory(), docs = home + "/Documents"
+        for n in 1...10 {
+            print("stress \(n)")
+            pane.navigate(docs); await wait(0.4)
+            pick("Logo.svg", "Notes.md", "schema.sql"); await wait(0.1)
+            await mouse(row("Notes.md"), row("Taxes")); await wait(0.7)
+            check(Paths.exists(docs + "/Taxes/Notes.md"), "stress \(n) drag three")
+            Ops.shared.undo(); await wait(n % 2 == 0 ? 0.1 : 0.6)
+            w.root.openBeside(home + "/Pictures"); await wait(n % 3 == 0 ? 0.1 : 0.5)
+            w.root.focusOther(); await wait(0.3)
+            let other = w.root.panes[1].items
+            await mouse(row("Notes.md"), screen(other, 120, other.bounds.maxY - 60)); await wait(0.7)
+            check(Paths.exists(home + "/Pictures/Notes.md"), "stress \(n) drag across")
+            Ops.shared.undo(); await wait(0.5)
+            check(Paths.exists(docs + "/Notes.md"), "stress \(n) undo")
+            w.root.closeSplit(); await wait(0.2)
+        }
+        print("stress done")
+    }
+
     static func run() async {
         let home = NSHomeDirectory(), docs = home + "/Documents"
         setvbuf(stdout, nil, _IOLBF, 0)
@@ -109,6 +140,7 @@ import AppKit
         print("idle memory \(memory())")
         check(symbolsVisible(), "symbols are drawn")
         if ProcessInfo.processInfo.environment["TIDY_HOLD"] != nil { pane.navigate(docs); await wait(1); print("hold \(memory())"); await wait(ProcessInfo.processInfo.environment["TIDY_HOLD"] == "long" ? 12 : 0.5); print("hold end \(memory())"); return }
+        if ProcessInfo.processInfo.environment["TIDY_STRESS"] != nil { await stress(); return }
         pane.navigate(docs)
         await shot("01-list")
         pick("Brand Guide.pdf", "Budget 2026.xlsx", "Contract.docx")
@@ -205,7 +237,6 @@ import AppKit
         await mouse([screen(plus, plus.bounds.midX, plus.bounds.midY)], drag: false); await wait(0.8)
         check(w.root.tabs.subviews.count == tabsBefore + 1, "clicking + opens a tab")
         w.closeCurrentTab(nil); await wait(0.8)
-        func row(_ n: String) -> CGPoint { let i = pane.items.entries.firstIndex { $0.name == n }!, r = pane.items.rect(i); return screen(pane.items, r.minX + 60, r.midY) }
         let from = row("Logo.svg"), into = row("Travel")
         await mouse(from, into, middle: { await full("19-dragging") }); await wait(1.2)
         check(Paths.exists(docs + "/Travel/Logo.svg") && !Paths.exists(docs + "/Logo.svg"), "dragging a file onto a folder moves it")

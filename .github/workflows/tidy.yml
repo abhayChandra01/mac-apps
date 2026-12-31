@@ -11,7 +11,7 @@ concurrency:
 jobs:
   mac:
     runs-on: xcode-27
-    timeout-minutes: 12
+    timeout-minutes: 15
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -43,7 +43,12 @@ jobs:
           CFFIXED_USER_HOME=$HOME_DEMO TIDY_HOLD=1 ./build/Tidy-driver 2>&1 | grep -E 'hold|idle|symbol|launch' | tee /tmp/out/variants.txt
           (CFFIXED_USER_HOME=$HOME_DEMO TIDY_HOLD=long ./build/Tidy-driver >/dev/null 2>&1 &) ; sleep 6; P=$(pgrep Tidy-driver)
           footprint $P > /tmp/out/footprint.txt; vmmap --summary $P > /tmp/out/vmmap.txt 2>&1; heap -sortBySize $P 2>&1 | head -90 > /tmp/out/heap.txt
-          ls ~/Library/Logs/DiagnosticReports/ | grep -i tidy && cat ~/Library/Logs/DiagnosticReports/Tidy* | head -c 6000 || true
+          (CFFIXED_USER_HOME=$HOME_DEMO TIDY_STRESS=1 ./build/Tidy-driver 2>&1 | tee /tmp/out/stress.log) & D=$!
+          for i in $(seq 110); do sleep 1; kill -0 $D 2>/dev/null || break; done
+          if kill -0 $D 2>/dev/null; then echo TIMEOUT stress; pkill -f Tidy-driver; fi
+          sleep 3; python3 Tools/crash.py | tee /tmp/out/crash.txt
+          # The walk-through has to reach its end, with every check passing.
+          grep -q 'driver done' /tmp/out/driver.log && grep -q 'stress done' /tmp/out/stress.log && ! grep -h '^FAIL' /tmp/out/driver.log /tmp/out/stress.log && ! grep -q CRASH /tmp/out/crash.txt
       - name: Release build
         if: contains(github.event.head_commit.message, '[release]')
         run: |
