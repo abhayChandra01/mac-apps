@@ -71,7 +71,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-        with: { ref: 9ee305b, fetch-depth: 1 }
+        with: { ref: 9ee305bc6af70956df8e2fb45b59ba15ea2bb1b8, fetch-depth: 1 }
       - run: |
           cd tidy && ./build.sh driver
           cat > /tmp/find.py <<'PY'
