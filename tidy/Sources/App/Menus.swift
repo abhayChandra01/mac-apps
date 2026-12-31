@@ -31,8 +31,8 @@ import AppKit
         func arrow(_ k: Int) -> String { String(UnicodeScalar(k)!) }
         let back = "\u{8}"
 
-        menu("Folio") { m in
-            add(m, "About Folio", #selector(NSApplication.orderFrontStandardAboutPanel(_:)))
+        menu("Tidy") { m in
+            add(m, "About Tidy", #selector(NSApplication.orderFrontStandardAboutPanel(_:)))
             m.addItem(.separator())
             let accent = m.addItem(withTitle: "Accent Color", action: nil, keyEquivalent: ""), sub = NSMenu()
             for a in Theme.accents { sub.addItem(withTitle: a.name, action: #selector(AppDelegate.pickAccent(_:)), keyEquivalent: "") }
@@ -40,12 +40,12 @@ import AppKit
             let look = m.addItem(withTitle: "Appearance", action: nil, keyEquivalent: ""), looks = NSMenu()
             for (i, t) in ["Match System", "Light", "Dark"].enumerated() { looks.addItem(withTitle: t, action: #selector(AppDelegate.pickLook(_:)), keyEquivalent: "").tag = i }
             look.submenu = looks
-            add(m, "Use Folio for Folders", #selector(AppDelegate.toggleDefault(_:)))
+            add(m, "Use Tidy for Folders", #selector(AppDelegate.toggleDefault(_:)))
             m.addItem(.separator())
-            add(m, "Hide Folio", #selector(NSApplication.hide(_:)), "h")
+            add(m, "Hide Tidy", #selector(NSApplication.hide(_:)), "h")
             add(m, "Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option])
             m.addItem(.separator())
-            add(m, "Quit Folio", #selector(NSApplication.terminate(_:)), "q")
+            add(m, "Quit Tidy", #selector(NSApplication.terminate(_:)), "q")
         }
         menu("File") { m in
             add(m, "New Window", #selector(AppDelegate.newWindow(_:)), "n")

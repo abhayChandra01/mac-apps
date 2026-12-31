@@ -3,9 +3,9 @@ import AppKit
 struct Place { var title: String, path: String, symbol: String, removable = false, ejectable = false, usage: Double? = nil }
 
 @MainActor enum Places {
-    static let changed = Notification.Name("folio.places")
+    static let changed = Notification.Name("tidy.places")
     /// Not a folder: opens the list of recently changed files.
-    static let recent = "folio:recent"
+    static let recent = "tidy:recent"
     static func favorites() -> [Place] {
         let h = NSHomeDirectory()
         var list = [Place(title: "Recent", path: recent, symbol: "clock"), Place(title: "Home", path: h, symbol: "house"), Place(title: "Desktop", path: h + "/Desktop", symbol: "menubar.dock.rectangle"),
@@ -138,7 +138,7 @@ final class PlaceRow: Box {
 /// Files parked for later. They stay where they are on disk; the shelf only remembers them.
 @MainActor final class Shelf {
     static let shared = Shelf()
-    static let changed = Notification.Name("folio.shelf")
+    static let changed = Notification.Name("tidy.shelf")
     private(set) var paths: [String] = Prefs.shelf.filter(Paths.exists)
     func add(_ list: [String]) {
         for p in list where !paths.contains(p) { paths.append(p) }

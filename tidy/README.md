@@ -1,13 +1,13 @@
-# Folio
+# Tidy
 
 A small, fast file manager for Mac. Native Swift and AppKit, with no web view and no dependencies. Needs macOS 14 or later.
 
 ## Install
 
-1. Unzip `Folio.zip` and drag **Folio** to Applications.
+1. Unzip `Tidy.zip` and drag **Tidy** to Applications. If you have the earlier version, called Folio, move that app to the Trash first. Your settings carry over.
 2. Open it. The app isn't notarized by Apple, so macOS blocks the first launch. Go to System Settings > Privacy & Security and choose **Open Anyway**.
-3. Optional: give Folio Full Disk Access in System Settings > Privacy & Security, so macOS stops asking folder by folder and the Trash can be shown.
-4. Optional: choose **Folio > Use Folio for Folders** to make it the app that opens folders. Choose it again to go back to Finder.
+3. Optional: give Tidy Full Disk Access in System Settings > Privacy & Security, so macOS stops asking folder by folder and the Trash can be shown.
+4. Optional: choose **Tidy > Use Tidy for Folders** to make it the app that opens folders. Choose it again to go back to Finder.
 
 ## What it does
 
@@ -40,7 +40,7 @@ Finder habits carry over: Space for Quick Look, Return to rename, ⌘↑ and ⌘
 ## Build
 
 ```
-./build.sh          # build/Folio.app for Apple silicon and Intel
+./build.sh          # build/Tidy.app for Apple silicon and Intel
 ./build.sh test     # file engine tests
 ./build.sh driver   # the app plus a scripted walk-through that takes screenshots
 ```

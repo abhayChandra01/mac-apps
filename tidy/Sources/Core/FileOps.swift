@@ -1,6 +1,6 @@
 import Foundation
 
-/// One reversible step. Everything Folio does to files is recorded as these, so undo is generic.
+/// One reversible step. Everything Tidy does to files is recorded as these, so undo is generic.
 enum Step {
     case moved(from: String, to: String)
     case created(String)
@@ -191,7 +191,7 @@ final class FileJob {
 
     // MARK: Copying
 
-    static let tempPrefix = ".folio-partial-"
+    static let tempPrefix = ".tidy-partial-"
 
     private func stagedCopy(_ source: String, in dir: String, isDir: Bool) throws -> String {
         let temp = Paths.join(dir, FileJob.tempPrefix + UUID().uuidString)
@@ -353,7 +353,7 @@ enum FileActions {
                 switch step {
                 case .moved(let from, let to):
                     keepCopy = true
-                    guard Paths.exists(to) else { throw FSError("\(Paths.name(to)) is no longer where Folio left it.") }
+                    guard Paths.exists(to) else { throw FSError("\(Paths.name(to)) is no longer where Tidy left it.") }
                     let parent = Paths.parent(from)
                     if !Paths.exists(parent) { try FileManager.default.createDirectory(atPath: parent, withIntermediateDirectories: true) }
                     try FileJob.rename(to, from)

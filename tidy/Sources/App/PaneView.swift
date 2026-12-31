@@ -294,7 +294,7 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
         if searching {
             empty.set("magnifyingglass", searcher == nil ? "No matches" : "Searching…", everywhere ? "Nothing on this Mac has that name." : "Nothing in this folder or below it.", nil)
         } else if let f = failure {
-            empty.set("lock", f.isPermission ? "Folio needs your permission" : "Can't open this folder",
+            empty.set("lock", f.isPermission ? "Tidy needs your permission" : "Can't open this folder",
                       f.isPermission ? "macOS keeps this folder private until you allow it." : f.message, f.isPermission ? "Open Privacy Settings" : nil)
         } else if state.path == NSHomeDirectory() + "/.Trash" {
             empty.set("trash", "Trash is empty", "", nil)
@@ -746,7 +746,7 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
     @objc func emptyTrash(_ s: Any?) {
         let trash = NSHomeDirectory() + "/.Trash"
         guard let list = try? Scan.list(trash, hidden: true) else {
-            Ops.shared.toast("Allow Full Disk Access for Folio in Privacy Settings to manage the Trash.", symbol: "lock", time: 6); return
+            Ops.shared.toast("Allow Full Disk Access for Tidy in Privacy Settings to manage the Trash.", symbol: "lock", time: 6); return
         }
         guard !list.isEmpty else { Ops.shared.toast("Trash is already empty", symbol: "trash"); return }
         root?.window_?.show(ConfirmSheet("Empty the Trash?", "\(Format.count(list.count, "item")) will be gone for good.", button: "Empty Trash") {

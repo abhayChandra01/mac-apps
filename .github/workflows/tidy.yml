@@ -1,12 +1,12 @@
-name: folio
+name: tidy
 on:
   push:
     branches: ['claude/project-thread-5228xj', 'claude/project-thread-ditybu']
-    paths: ['folio/**', '.github/workflows/folio.yml']
+    paths: ['tidy/**', '.github/workflows/tidy.yml']
 permissions:
   contents: write
 concurrency:
-  group: folio
+  group: tidy
   cancel-in-progress: true
 jobs:
   mac:
@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Compile and test the file engine
         run: |
-          cd folio && mkdir -p /tmp/out build
+          cd tidy && mkdir -p /tmp/out build
           export HOME_DEMO=/Users/Shared/abhay; mkdir -p $HOME_DEMO
           ./build.sh driver > /tmp/driver.txt 2>&1 & A=$!
           (swiftc -swift-version 5 -suppress-warnings Tools/demo.swift -o build/demo && ./build/demo $HOME_DEMO) & B=$!
@@ -34,29 +34,29 @@ jobs:
           exit $ok
       - name: Screenshots, memory and speed
         run: |
-          cd folio
+          cd tidy
           export HOME_DEMO=/Users/Shared/abhay
           clang -fobjc-arc Tools/vdisplay.m -framework AppKit -o /tmp/vdisplay && (/tmp/vdisplay & sleep 2)
-          (CFFIXED_USER_HOME=$HOME_DEMO FOLIO_OUT=/tmp/out ./build/Folio-driver 2>&1 | tee /tmp/out/driver.log) & D=$!
+          (CFFIXED_USER_HOME=$HOME_DEMO TIDY_OUT=/tmp/out ./build/Tidy-driver 2>&1 | tee /tmp/out/driver.log) & D=$!
           for i in $(seq 110); do sleep 1; kill -0 $D 2>/dev/null || break; done
-          if kill -0 $D 2>/dev/null; then echo TIMEOUT; sample Folio-driver 1 -file /tmp/out/sample.txt; screencapture -x /tmp/out/zz-stuck.png; pkill Folio-driver; fi
-          CFFIXED_USER_HOME=$HOME_DEMO FOLIO_HOLD=1 ./build/Folio-driver 2>&1 | grep -E 'hold|idle|symbol|launch' | tee /tmp/out/variants.txt
-          (CFFIXED_USER_HOME=$HOME_DEMO FOLIO_HOLD=long ./build/Folio-driver >/dev/null 2>&1 &) ; sleep 6; P=$(pgrep Folio-driver)
+          if kill -0 $D 2>/dev/null; then echo TIMEOUT; sample Tidy-driver 1 -file /tmp/out/sample.txt; screencapture -x /tmp/out/zz-stuck.png; pkill Tidy-driver; fi
+          CFFIXED_USER_HOME=$HOME_DEMO TIDY_HOLD=1 ./build/Tidy-driver 2>&1 | grep -E 'hold|idle|symbol|launch' | tee /tmp/out/variants.txt
+          (CFFIXED_USER_HOME=$HOME_DEMO TIDY_HOLD=long ./build/Tidy-driver >/dev/null 2>&1 &) ; sleep 6; P=$(pgrep Tidy-driver)
           footprint $P > /tmp/out/footprint.txt; vmmap --summary $P > /tmp/out/vmmap.txt 2>&1; heap -sortBySize $P 2>&1 | head -90 > /tmp/out/heap.txt
-          ls ~/Library/Logs/DiagnosticReports/ | grep -i folio && cat ~/Library/Logs/DiagnosticReports/Folio* | head -c 6000 || true
+          ls ~/Library/Logs/DiagnosticReports/ | grep -i tidy && cat ~/Library/Logs/DiagnosticReports/Tidy* | head -c 6000 || true
       - name: Release build
         if: contains(github.event.head_commit.message, '[release]')
         run: |
-          cd folio && ./build.sh app && ditto -c -k --keepParent build/Folio.app /tmp/out/Folio.zip && ls -la /tmp/out/Folio.zip
-          codesign -dv --verbose=2 build/Folio.app 2>&1 | head; lipo -info build/Folio.app/Contents/MacOS/Folio
+          cd tidy && ./build.sh app && ditto -c -k --keepParent build/Tidy.app /tmp/out/Tidy.zip && ls -la /tmp/out/Tidy.zip
+          codesign -dv --verbose=2 build/Tidy.app 2>&1 | head; lipo -info build/Tidy.app/Contents/MacOS/Tidy
           for f in 256x256 32x32 16x16; do cp build/AppIcon.iconset/icon_$f.png /tmp/out/icon_$f.png; done
-          pkill vdisplay || true; sleep 1; open -n build/Folio.app; sleep 5
-          P=$(pgrep -f 'Folio.app/Contents/MacOS/Folio' | head -1); echo "release app pid ${P:-not running}"
+          pkill vdisplay || true; sleep 1; open -n build/Tidy.app; sleep 5
+          P=$(pgrep -f 'Tidy.app/Contents/MacOS/Tidy' | head -1); echo "release app pid ${P:-not running}"
           screencapture -x /tmp/out/99-release.png || true
           footprint $P | grep phys_footprint; kill $P
       - name: Publish
         if: always()
         run: |
           ls /tmp/out/* || exit 0
-          gh release delete folio-ci -y --cleanup-tag || true
-          gh release create folio-ci /tmp/out/* --prerelease --title "Folio test output" --notes "Screenshots and logs from the latest run. Replaced every time." --target "$GITHUB_SHA"
+          gh release delete tidy-ci -y --cleanup-tag || true
+          gh release create tidy-ci /tmp/out/* --prerelease --title "Tidy test output" --notes "Screenshots and logs from the latest run. Replaced every time." --target "$GITHUB_SHA"

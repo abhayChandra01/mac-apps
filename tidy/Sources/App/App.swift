@@ -13,7 +13,7 @@ import UniformTypeIdentifiers
         Driver.mark("menus")
         #endif
         let m = NSAppleEventManager.shared()
-        // Sent by other apps for "Show in Finder" once Folio is the file viewer.
+        // Sent by other apps for "Show in Finder" once Tidy is the file viewer.
         m.setEventHandler(self, andSelector: #selector(reveal(_:reply:)), forEventClass: AEEventClass(kAEMiscStandards), andEventID: AEEventID(kAEMakeObjectsVisible))
     }
 
@@ -114,7 +114,7 @@ import UniformTypeIdentifiers
         if let app {
             NSWorkspace.shared.setDefaultApplication(at: app, toOpen: .folder) { e in
                 DispatchQueue.main.async {
-                    Ops.shared.toast(e == nil ? (on ? "Folders now open in Folio. Restart apps that are already open." : "Folders open in Finder again") : "macOS didn't allow that for every app. “Show in Finder” will still use Folio.",
+                    Ops.shared.toast(e == nil ? (on ? "Folders now open in Tidy. Restart apps that are already open." : "Folders open in Finder again") : "macOS didn't allow that for every app. “Show in Finder” will still use Tidy.",
                                      symbol: e == nil ? "checkmark" : "exclamationmark.triangle", time: 6)
                 }
             }

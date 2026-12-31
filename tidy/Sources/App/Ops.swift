@@ -5,7 +5,7 @@ import AppKit
     static let shared = Ops()
     private var undoStack: [UndoRecord] = [], redoStack: [UndoRecord] = []
     /// Work runs one job at a time, so undo order always matches what happened.
-    private let queue = DispatchQueue(label: "folio.ops", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "tidy.ops", qos: .userInitiated)
     private(set) var busy = 0
     private var jobs: [FileJob] = []
 

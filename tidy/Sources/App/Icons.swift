@@ -2,7 +2,7 @@ import AppKit
 import QuickLookThumbnailing
 import UniformTypeIdentifiers
 
-/// Folio draws its own folder and document icons. One bitmap is shared by every file that looks the same.
+/// Tidy draws its own folder and document icons. One bitmap is shared by every file that looks the same.
 @MainActor enum Art {
     private static var cache: [String: CGImage] = [:]
     static func clear() { cache.removeAll() }

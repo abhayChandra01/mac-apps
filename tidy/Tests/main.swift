@@ -9,7 +9,7 @@ func check(_ ok: Bool, _ what: String, line: Int = #line) {
     if !ok { failures += 1; print("FAIL line \(line): \(what)") }
 }
 let fm = FileManager.default
-let root = Paths.real(NSTemporaryDirectory()) + "/folio-tests-" + UUID().uuidString
+let root = Paths.real(NSTemporaryDirectory()) + "/tidy-tests-" + UUID().uuidString
 try fm.createDirectory(atPath: root, withIntermediateDirectories: true)
 func dir(_ p: String) -> String { let d = root + "/" + p; try! fm.createDirectory(atPath: d, withIntermediateDirectories: true); return d }
 @discardableResult func file(_ p: String, _ s: String = "x") -> String {

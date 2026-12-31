@@ -3,7 +3,7 @@ import AppKit
 
 /// CI only: walks through the app, saves screenshots and prints memory and timing.
 @MainActor enum Driver {
-    static let out = ProcessInfo.processInfo.environment["FOLIO_OUT"] ?? "/tmp/shots"
+    static let out = ProcessInfo.processInfo.environment["TIDY_OUT"] ?? "/tmp/shots"
     static var w: BrowserWindow { BrowserWindow.all.last! }
     static var pane: PaneView { w.root.active }
 
@@ -106,7 +106,7 @@ import AppKit
         await wait(1)
         print("idle memory \(memory())")
         check(symbolsVisible(), "symbols are drawn")
-        if ProcessInfo.processInfo.environment["FOLIO_HOLD"] != nil { pane.navigate(docs); await wait(1); print("hold \(memory())"); await wait(ProcessInfo.processInfo.environment["FOLIO_HOLD"] == "long" ? 12 : 0.5); print("hold end \(memory())"); return }
+        if ProcessInfo.processInfo.environment["TIDY_HOLD"] != nil { pane.navigate(docs); await wait(1); print("hold \(memory())"); await wait(ProcessInfo.processInfo.environment["TIDY_HOLD"] == "long" ? 12 : 0.5); print("hold end \(memory())"); return }
         pane.navigate(docs)
         await shot("01-list")
         pick("Brand Guide.pdf", "Budget 2026.xlsx", "Contract.docx")
