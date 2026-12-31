@@ -96,6 +96,9 @@ import AppKit
         await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in DispatchQueue.global().async { f(); c.resume() } }
     }
 
+    /// A slow screenshot in the middle of a drag counts as holding over the folder, and that opens it.
+    static func back(_ path: String) async { if pane.folder != path { print("back from \(pane.folder)"); pane.navigate(path); await wait(0.6) } }
+
     static func row(_ n: String) -> CGPoint {
         guard let i = pane.items.entries.firstIndex(where: { $0.name == n }) else {
             check(false, "\(n) should be listed in \(pane.folder), which shows \(pane.items.folder): \(pane.items.entries.map(\.name))")
@@ -241,11 +244,19 @@ import AppKit
         await mouse(from, into, middle: { await full("19-dragging") }); await wait(1.2)
         check(Paths.exists(docs + "/Travel/Logo.svg") && !Paths.exists(docs + "/Logo.svg"), "dragging a file onto a folder moves it")
         Ops.shared.undo(); await wait(0.9)
+        await back(docs)
         pick("Logo.svg", "Notes.md", "schema.sql"); await wait(0.3)
         await mouse(row("Notes.md"), row("Taxes"), middle: { await full("25-dragging-many") }); await wait(1.2)
         check(Paths.exists(docs + "/Taxes/Notes.md") && Paths.exists(docs + "/Taxes/schema.sql"), "dragging three files moves all of them")
         Ops.shared.undo(); await wait(0.9)
         check(Paths.exists(docs + "/Notes.md") && Paths.exists(docs + "/Logo.svg"), "undo brings all three back")
+        await back(docs)
+        await mouse(row("Notes.md"), row("Taxes"), middle: { await wait(1.3) }); await wait(1.2)
+        check(pane.folder == docs + "/Taxes", "holding a drag over a folder opens it")
+        check(Paths.exists(docs + "/Taxes/Notes.md") && !Paths.exists(docs + "/Notes.md"), "dropping in the opened folder moves the file there")
+        Ops.shared.undo(); await wait(0.9)
+        check(Paths.exists(docs + "/Notes.md") && !pane.items.entries.contains { $0.name == "Notes.md" }, "undo takes it out of the opened folder again")
+        await back(docs)
         w.root.openBeside(home + "/Pictures"); await wait(1)
         w.root.focusOther(); await wait(0.3)
         let r2 = w.root.panes[1].items

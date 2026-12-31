@@ -66,35 +66,3 @@ jobs:
           ls /tmp/out/* || exit 0
           gh release delete tidy-ci -y --cleanup-tag || true
           gh release create tidy-ci /tmp/out/* --prerelease --title "Tidy test output" --notes "Screenshots and logs from the latest run. Replaced every time." --target "$GITHUB_SHA"
-  find-crash:
-    runs-on: xcode-27
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-        with: { ref: 9ee305bc6af70956df8e2fb45b59ba15ea2bb1b8, fetch-depth: 1 }
-      - run: |
-          cd tidy && ./build.sh driver
-          cat > /tmp/find.py <<'PY'
-          import base64, subprocess, re
-          before = base64.b64decode("IAAg1CAAINRxhQCUGIYAlAGkAJQafwCUyP//FyAAINQgACDUSIUAlA==")
-          at = base64.b64decode("IAAg1P9DAdH4CwD591sCqfRPA6n9ewSp/QMBkfMDFar2AwKq9wMBqg==")
-          b = open("build/Tidy-driver", "rb").read()
-          full, tail, start = before + at, at, 0
-          hits = [m.start() + len(before) for m in re.finditer(re.escape(full), b)]
-          print("exact", hits)
-          if not hits: hits = [m.start() for m in re.finditer(re.escape(tail), b)]; print("tail only", len(hits))
-          text = subprocess.run(["otool", "-tV", "build/Tidy-driver"], capture_output=True, text=True).stdout.split("\n")
-          for h in hits[:3]:
-              addr = "%016x" % (0x100000000 + h)
-              i = next((n for n, l in enumerate(text) if l.startswith(addr)), None)
-              if i is None: print("not in text", addr); continue
-              s = i
-              while not text[s].endswith(":"): s -= 1
-              print("FUNCTION", subprocess.run(["swift", "demangle", text[s].rstrip(":")], capture_output=True, text=True).stdout.strip(), "trap", addr, "line", i - s)
-              short = "0x%x" % (0x100000000 + h)
-              for n in range(s, i):
-                  if short in text[n]:
-                      print("--- jump from", n - s)
-                      print(subprocess.run(["swift", "demangle"], input="\n".join(text[max(s, n - 45):n + 3]), capture_output=True, text=True).stdout)
-          PY
-          python3 /tmp/find.py

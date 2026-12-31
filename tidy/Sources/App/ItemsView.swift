@@ -239,9 +239,11 @@ final class ItemsView: Box, NSDraggingSource, NSTextFieldDelegate {
     var selected: [Entry] { selection.compactMap { $0 < entries.count ? entries[$0] : nil } }
 
     func select(_ s: IndexSet, lead: Int? = nil, scroll: Bool = true) {
+        // Files can disappear while the mouse is still down, so never keep a row that no longer exists.
+        let s = s.last.map { $0 < entries.count } ?? true ? s : s.filteredIndexSet { $0 < entries.count }
         let changed = s != selection
         selection = s
-        if let l = lead { self.lead = l; if scroll { reveal(l) } }
+        if let l = lead, l < entries.count { self.lead = l; if scroll { reveal(l) } }
         repaint()
         if changed { host?.itemsSelected(self); NSAccessibility.post(element: self, notification: .selectedChildrenChanged) }
     }
