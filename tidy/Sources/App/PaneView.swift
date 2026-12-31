@@ -100,6 +100,9 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
 
     override func layout() {
         super.layout()
+        #if DRIVER
+        Driver.layouts += 1
+        #endif
         let w = bounds.width, bar: CGFloat = 40
         backButton.frame = CGRect(x: 8, y: 8, width: 24, height: 24)
         forwardButton.frame = CGRect(x: 32, y: 8, width: 24, height: 24)

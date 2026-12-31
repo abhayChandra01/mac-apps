@@ -17,6 +17,8 @@ import AppKit
         }
     }
     static var marks: [String] = []
+    /// How often a pane laid itself out. Scrolling alone should not cause any.
+    static var layouts = 0
     static func mark(_ what: String) { marks.append(String(format: "%@ %.0f", what, sinceLaunch())) }
     static func sinceLaunch() -> Double {
         var info = kinfo_proc(), size = MemoryLayout<kinfo_proc>.stride
@@ -257,28 +259,34 @@ import AppKit
         while pane.items.entries.count < 1000 || pane.items.folder != big { await wait(0.002) }
         print("open 50,000 files: \((DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000) ms, \(memory())")
         await wait(0.5)
-        var worst = 0.0, total = 0.0
-        for i in 0..<300 {
-            let a = DispatchTime.now().uptimeNanoseconds
-            pane.items.scroll(NSPoint(x: 0, y: CGFloat(i) * 61))
-            pane.items.tile()
-            CATransaction.flush()
-            let ms = Double(DispatchTime.now().uptimeNanoseconds - a) / 1e6
-            worst = max(worst, ms); total += ms
+        // Shared test machines vary a lot, so each measurement runs three times. Compare the fastest passes.
+        for pass in 1...3 {
+            var worst = 0.0, total = 0.0
+            layouts = 0
+            for i in 0..<300 {
+                let a = DispatchTime.now().uptimeNanoseconds
+                pane.items.scroll(NSPoint(x: 0, y: CGFloat(i) * 61))
+                pane.items.tile()
+                CATransaction.flush()
+                let t = ms(a)
+                worst = max(worst, t); total += t
+            }
+            print(String(format: "scroll step, pass %d: average %.2f ms, worst %.2f ms, %d pane layouts, %@", pass, total / 300, worst, layouts, memory()))
         }
-        print(String(format: "scroll step: average %.2f ms, worst %.2f ms, %@", total / 300, worst, memory()))
         await shot("24-scrolled", delay: 0.4)
         // Whole screens at a time, as a hard flick does.
-        var flick = 0.0, flickWorst = 0.0
-        for i in 0..<60 {
-            let a = DispatchTime.now().uptimeNanoseconds
-            pane.items.scroll(NSPoint(x: 0, y: 30_000 + CGFloat(i) * 700))
-            pane.items.tile()
-            CATransaction.flush()
-            let t = ms(a)
-            flick += t; flickWorst = max(flickWorst, t)
+        for pass in 1...3 {
+            var flick = 0.0, flickWorst = 0.0
+            for i in 0..<60 {
+                let a = DispatchTime.now().uptimeNanoseconds
+                pane.items.scroll(NSPoint(x: 0, y: 30_000 + CGFloat(i) * 700))
+                pane.items.tile()
+                CATransaction.flush()
+                let t = ms(a)
+                flick += t; flickWorst = max(flickWorst, t)
+            }
+            print(String(format: "full page redraw, pass %d: average %.2f ms, worst %.2f ms", pass, flick / 60, flickWorst))
         }
-        print(String(format: "full page redraw: average %.2f ms, worst %.2f ms", flick / 60, flickWorst))
         pane.navigate(docs); await wait(2.5)
         print("after leaving big folder \(memory())")
         w.window!.close(); await wait(1.5)
