@@ -150,11 +150,12 @@ import AppKit
 
     /// Follows a view on screen for half a second and checks that it really moves in small steps.
     static func glide(_ what: String, _ v: NSView, _ start: () -> Void) async {
-        var seen: [CGFloat] = []
+        var seen: [CGFloat] = [], at: [Int] = []
+        let t = DispatchTime.now().uptimeNanoseconds
         start()
-        for _ in 1...45 { await wait(0.01); if let x = v.layer?.presentation()?.frame.minX, x != seen.last { seen.append(x) } }
+        for _ in 1...45 { await wait(0.01); if let x = v.layer?.presentation()?.frame.minX, x != seen.last { seen.append(x); at.append(Int(ms(t))) } }
         let step = zip(seen, seen.dropFirst()).map { abs($1 - $0) }.max() ?? 0
-        print("Reduce Motion on this Mac: \(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion), positions \(seen.map { Int($0) })")
+        print("Reduce Motion on this Mac: \(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion), positions \(seen.map { Int($0) }) at ms \(at)")
         check(seen.count > 8 && step < 120, "\(what) is animated: \(seen.count) positions, largest step \(Int(step)) points")
     }
     static func row(_ n: String) -> CGPoint {
@@ -244,8 +245,12 @@ import AppKit
         // The menu as a person sees it.
         pick("Fjord.jpg")
         let menu = pane.contextMenu(), name = "\(out)/33-menu.png"
+        let f = w.window!.frame, top = NSScreen.screens[0].frame.maxY - f.maxY
         let timer = Timer(timeInterval: 1.2, repeats: false) { _ in
-            let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture"); p.arguments = ["-x", name]; try? p.run(); p.waitUntilExit()
+            let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+            p.arguments = ["-x", "-R", "\(Int(f.minX)),\(Int(top)),\(Int(f.width)),\(Int(f.height))", name]
+            try? p.run()
+            while p.isRunning { usleep(20_000) }
             menu.cancelTrackingWithoutAnimation()
         }
         RunLoop.main.add(timer, forMode: .common)

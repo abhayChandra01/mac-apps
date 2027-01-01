@@ -77,7 +77,9 @@ class Editor: Sheet, NSMenuItemValidation {
         cancel.title = on ? "Discard" : "Cancel"
         needsLayout = true
     }
-    override func place(_ size: CGSize) -> CGPoint { CGPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2) }
+    // Starts below the tabs, so the window's own buttons stay clear of it.
+    override var margin: CGSize { CGSize(width: 32, height: Metric.topBar + 16) }
+    override func place(_ size: CGSize) -> CGPoint { CGPoint(x: (bounds.width - size.width) / 2, y: max(Metric.topBar, (bounds.height - size.height) / 2)) }
     override func appear() {
         Motion.fade(layer, from: 0, to: 1, 0.16)
         let c = from.map { card.convert($0, from: nil) }.map { CGPoint(x: $0.midX, y: $0.midY) }

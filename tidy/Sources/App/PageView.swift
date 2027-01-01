@@ -127,7 +127,8 @@ final class PageCanvas: Box, NSTextFieldDelegate {
         paper.shadowOpacity = 0.18; paper.shadowRadius = 8; paper.shadowOffset = CGSize(width: 0, height: 3)
         marks.masksToBounds = true
         ring.fillColor = nil; ring.lineWidth = 1.5; ring.lineDashPattern = [4, 3]
-        live.fillColor = PageMark.yellow.copy(alpha: 0.5)
+        live.fillColor = PageMark.yellow
+        live.compositingFilter = "multiplyBlendMode"
         for l in [ring, live] { l.actions = ["path": NSNull(), "position": NSNull(), "bounds": NSNull()] }
         for l in [paper, marks, live, ring] { layer?.addSublayer(l) }
         cropper.isHidden = true
@@ -213,7 +214,9 @@ final class PageCanvas: Box, NSTextFieldDelegate {
             } else {
                 let p = CGMutablePath(); m.rects.forEach { p.addRect($0, transform: t) }
                 s.path = p
-                s.fillColor = PageMark.yellow.copy(alpha: 0.5)
+                // Like a marker pen, and like the saved file: the words under it stay dark.
+                s.fillColor = PageMark.yellow
+                s.compositingFilter = "multiplyBlendMode"
             }
             l = s
         }
