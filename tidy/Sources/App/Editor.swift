@@ -159,7 +159,8 @@ final class CropView: Box {
         }
         line.path = l
         let g = CGMutablePath(), n = min(18, r.width / 3, r.height / 3)
-        for (x, dx) in [(r.minX, n), (r.maxX, -n)] { for (y, dy) in [(r.minY, n), (r.maxY, -n)] {
+        let across: [(CGFloat, CGFloat)] = [(r.minX, n), (r.maxX, -n)], along: [(CGFloat, CGFloat)] = [(r.minY, n), (r.maxY, -n)]
+        for (x, dx) in across { for (y, dy) in along {
             g.move(to: CGPoint(x: x + dx, y: y)); g.addLine(to: CGPoint(x: x, y: y)); g.addLine(to: CGPoint(x: x, y: y + dy))
         } }
         grips.path = g

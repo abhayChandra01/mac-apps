@@ -313,7 +313,7 @@ do {
     check(out?.pageCount == 3 && out?.page(at: 0)?.rotation == 90 && out?.page(at: 1)?.string?.contains("Line 1 of") == true && abs((out?.page(at: 2)?.bounds(for: .cropBox).width ?? 0) - b0.width / 4) < 1, "reorder, turn, crop and add pages \(ed.errors)")
     check(PDFDocument(url: URL(fileURLWithPath: src))?.pageCount == 3 && PDFDocument(url: URL(fileURLWithPath: src))?.page(at: 0)?.rotation == 0, "the original PDF is untouched")
     let pics = convert([ed.made.first ?? ""], .png).made.first ?? ""
-    let tw = 595.0, th = 842.0
+    let paper = TextEdit().paper, tw = Double(paper.width), th = Double(paper.height)
     let yellow = color(pics + "/Page 02.png", 65 / tw, 1 - 305 / th), ink = color(pics + "/Page 02.png", 400 / tw, 1 - 300 / th)
     check(yellow.count == 3 && yellow[0] > 220 && yellow[2] < 190, "a highlight is saved \(yellow)")
     check(ink.count == 3 && ink[0] < 90 && ink[2] < 140, "a signature is saved \(ink)")
