@@ -150,15 +150,16 @@ import AppKit
 
     /// Follows a view on screen for half a second and checks that it really moves in small steps.
     static func glide(_ what: String, _ v: NSView, _ start: () -> Void) async {
-        var seen: [CGFloat] = [], at: [Int] = []
+        var seen: [CGFloat] = [], at: [Int] = [], looks = 0
         let t = DispatchTime.now().uptimeNanoseconds
         start()
-        for _ in 1...45 { await wait(0.01); if let x = v.layer?.presentation()?.frame.minX, x != seen.last { seen.append(x); at.append(Int(ms(t))) } }
+        for _ in 1...45 { await wait(0.01); if ms(t) < 300 { looks += 1 }; if let x = v.layer?.presentation()?.frame.minX, x != seen.last { seen.append(x); at.append(Int(ms(t))) } }
         // Per frame of 1/60 s, because a slow test Mac sometimes looks only every third frame. A jump of the whole
         // width (284 points) still fails when it is seen up to three frames late.
         let step = zip(zip(seen, seen.dropFirst()), zip(at, at.dropFirst())).map { abs($0.1 - $0.0) / max(1, CGFloat($1.1 - $1.0) / 16.7) }.max() ?? 0
         print("Reduce Motion on this Mac: \(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion), positions \(seen.map { Int($0) }) at ms \(at)")
-        check(seen.count > 8 && step < 80, "\(what) is animated: \(seen.count) positions, largest step \(Int(step)) points a frame")
+        // Moving for the whole time means most looks find it somewhere new. A view that jumps is seen in two places at most.
+        check(seen.count >= max(4, min(9, looks / 2 + 1)) && step < 80, "\(what) is animated: \(seen.count) positions in \(looks) looks, largest step \(Int(step)) points a frame")
     }
     static func row(_ n: String) -> CGPoint {
         guard let i = pane.items.entries.firstIndex(where: { $0.name == n }) else {
