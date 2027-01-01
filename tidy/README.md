@@ -26,7 +26,9 @@ A small, fast file manager for Mac. Native Swift and AppKit, with no web view an
 | Duplicates | Finds files with identical contents and preselects the extra copies |
 | Folder sizes | ⇧⌘J |
 | Recent | Everything changed in the last week, from the sidebar |
-| Archives and pictures | Compress, extract, convert, resize and combine into a PDF from the right-click menu |
+| Convert | Right-click for Convert to PDF (⇧⌘P) or another format. Works for pictures, PDFs, text, Markdown, web pages, and for Word, Excel and PowerPoint through Pages, Numbers and Keynote |
+| Convert and edit | ⇧⌘E opens the result first. PDFs: reorder, turn, crop, add and delete pages, highlight, add text, sign. Pictures: crop, turn, resize, format and quality. Text: change the words |
+| Archives and pictures | Compress, extract, halve, rotate and combine into a PDF from the right-click menu |
 | Trackpad and mouse | Swipe sideways with two fingers to go back and forward, pinch to resize grid icons. A mouse's back and forward buttons work too |
 | Drag and drop | Files travel as a card, folders open when you hold over them, and a pane lights up when the drop will land in it |
 
@@ -39,6 +41,14 @@ Finder habits carry over: Space for Quick Look, Return to rename, ⌘↑ and ⌘
 - Moving to another disk removes the original only after the whole copy succeeded.
 - Only **Delete Immediately** and **Empty Trash** are permanent, and both ask first.
 
+## Converting
+
+- The result goes beside the original, which is never changed. ⌘Z removes it.
+- macOS asks once for each of Pages, Numbers and Keynote before Tidy may use it, and may ask again after Tidy is updated, because the app isn't signed with a developer certificate.
+- "(text only)" in a menu means the words survive but most of the layout doesn't: PDF to Word, old .doc files, and Word files when Pages isn't installed.
+- Words already inside a PDF can't be rewritten. Text and signatures are added on top.
+- Converting happens in `TidyConvert`, a small program inside the app that quits after each job, so its memory goes back to macOS.
+
 ## Build
 
 ```
@@ -47,4 +57,4 @@ Finder habits carry over: Space for Quick Look, Return to rename, ⌘↑ and ⌘
 ./build.sh driver   # the app plus a scripted walk-through that takes screenshots
 ```
 
-`Sources/Core` is the file engine and has no interface code. `Sources/App` is the interface.
+`Sources/Core` is the file engine and has no interface code. `Sources/Convert` is the converter program. `Sources/App` is the interface.

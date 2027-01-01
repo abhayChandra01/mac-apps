@@ -269,9 +269,9 @@ do {
     check(Paths.ext(single ?? "") == "png" && !Paths.isDirectory(single ?? "/"), "a single page is a single picture")
 
     // Text
-    let long = file("letter.txt", (1...200).map { "Line \($0) of the letter" }.joined(separator: "\n")), lp = convert([long], .pdf).made.first
+    let letter = file("letter.txt", (1...200).map { "Line \($0) of the letter" }.joined(separator: "\n")), lp = convert([letter], .pdf).made.first
     check((pdf(lp)?.numberOfPages ?? 0) > 2 && words(lp).contains("Line 1 of") && words(lp).contains("Line 200 of"), "text runs over several pages and stays text \(pdf(lp)?.numberOfPages ?? 0)")
-    let typed = convert([long], .pdf) { var t = TextEdit(); t.text = "Changed words"; t.letter = true; $0.text = t }.made.first
+    let typed = convert([letter], .pdf) { var t = TextEdit(); t.text = "Changed words"; t.letter = true; $0.text = t }.made.first
     check(words(typed).contains("Changed words") && !words(typed).contains("Line 1") && pdf(typed)?.page(at: 1)?.getBoxRect(.mediaBox).width == 612, "edited text and paper")
     check(words(convert([file("run.swift", "let a = 1\n")], .pdf).made.first).contains("let a = 1"), "code")
     check(pdf(convert([file("empty.txt", "")], .pdf).made.first)?.numberOfPages == 1, "an empty file is one empty page")

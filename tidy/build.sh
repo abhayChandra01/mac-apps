@@ -9,7 +9,7 @@ mkdir -p build
 FLAGS=(-swift-version 5 -Osize -wmo -suppress-warnings)
 case "${1:-app}" in
 test)
-  swiftc "${FLAGS[@]}" Sources/Core/*.swift $(ls Sources/Convert/*.swift | grep -v Entry) Tests/main.swift -o build/tests
+  swiftc "${FLAGS[@]}" Sources/Core/*.swift $(ls Sources/Convert/*.swift | grep -v Helper) Tests/main.swift -o build/tests
   shift; exec build/tests "$@" ;;
 driver)
   swiftc "${FLAGS[@]}" -parse-as-library Sources/Core/*.swift Sources/Convert/*.swift -Xlinker -dead_strip -o build/TidyConvert
