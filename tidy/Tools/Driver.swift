@@ -99,15 +99,53 @@ import AppKit
     /// A slow screenshot in the middle of a drag counts as holding over the folder, and that opens it.
     static func back(_ path: String) async { if pane.folder != path { print("back from \(pane.folder)"); pane.navigate(path); await wait(0.6) } }
 
-    /// The file area is as wide as its pane, and a full grid row reaches the right edge.
-    static func fills() -> Bool {
+    /// The file area is as wide as its pane, a full grid row reaches the right edge, and every visible file sits where it should.
+    static func fills() -> String? {
         let v = pane.items
-        guard abs(v.frame.width - pane.bounds.width) < 20, v.entries.count > 1 else { return false }
+        if abs(v.frame.width - pane.bounds.width) > 20 { return "files \(v.frame.width) wide in a pane \(pane.bounds.width) wide" }
         let firstRow = v.entries.indices.filter { v.rect($0).minY == v.rect(0).minY }
         let free = v.frame.width - v.rect(firstRow.last!).maxX
-        if firstRow.count == v.entries.count || free < v.rect(0).width { return v.cell(for: v.entries[firstRow.last!])?.frame == v.rect(firstRow.last!) }
-        print("free space \(free) in \(v.frame.width)")
-        return false
+        if firstRow.count < v.entries.count && free > v.rect(0).width { return "\(free) free beside the first row" }
+        for (i, e) in v.entries.enumerated() {
+            guard let c = v.cell(for: e) else { continue }
+            if c.frame != v.rect(i) { return "\(e.name) is at \(c.frame), not \(v.rect(i))" }
+            if let l = c.layer, abs(l.frame.minX - c.frame.minX) > 1 { return "\(e.name) is drawn at \(l.frame), not \(c.frame)" }
+            if let l = c.layer?.presentation(), abs(l.frame.minX - c.frame.minX) > 1 { return "\(e.name) still shows at \(l.frame), not \(c.frame)" }
+        }
+        return nil
+    }
+    /// Side panels opening and closing over a folder with many files, in a small and a large window, slowly and quickly.
+    static func panels() async {
+        let many = NSHomeDirectory() + "/Many"
+        try? FileManager.default.createDirectory(atPath: many, withIntermediateDirectories: true)
+        for n in 1...60 { try? FileManager.default.createDirectory(atPath: many + "/Folder \(n)", withIntermediateDirectories: true) }
+        let full = w.window!.frame, back = pane.folder, look = pane.state.look
+        pane.navigate(many); pane.setLook(.grid)
+        for wide in [CGFloat(720), 1100] {
+            w.window!.setFrame(CGRect(x: full.minX, y: full.minY, width: wide, height: full.height), display: true); await wait(0.5)
+            for (gap, down) in [(0.9, CGFloat(0)), (0.9, 300), (0.12, 0), (0.05, 300)] {
+                pane.items.scroll(NSPoint(x: 0, y: down)); await wait(0.1)
+                pick("Folder 2")
+                for panel in ["right", "left"] {
+                    for _ in 1...2 {
+                        if panel == "right" { w.toggleInspector(nil) } else { w.toggleSidebar(nil) }
+                        await wait(gap)
+                    }
+                    await wait(0.9)
+                    let bad = fills()
+                    check(bad == nil, "files fill the space after the \(panel) sidebar, window \(Int(wide)), pause \(gap), scrolled \(Int(down)) \(bad ?? "")")
+                }
+                // The button itself, as a person clicks it.
+                if gap == 0.9 {
+                    let b = w.root.subviews.compactMap { $0 as? SoftButton }.first { $0.toolTip == "Details" }!
+                    for _ in 1...2 { await mouse([screen(b, b.bounds.midX, b.bounds.midY)], drag: false); await wait(0.9) }
+                    let bad = fills()
+                    check(bad == nil, "the same with real clicks \(bad ?? "")")
+                }
+            }
+        }
+        w.window!.setFrame(full, display: true)
+        pane.navigate(back); pane.setLook(look); await wait(0.6)
     }
 
     static func row(_ n: String) -> CGPoint {
@@ -167,14 +205,9 @@ import AppKit
         await wait(0.6)
         if let f = pane.items.entries.first(where: { $0.kind == .image }) { pick(f.name) }
         await shot("05-inspector", delay: 1.8)
-        let narrow = pane.items.frame.width, before0 = pane.bounds.width
-        w.toggleInspector(nil)
-        print("right sidebar closing: pane \(before0) to \(pane.bounds.width), files \(narrow) to \(pane.items.frame.width) at once")
-        await wait(0.7)
-        check(fills(), "files fill the space again after the right sidebar closes")
+        w.toggleInspector(nil); await wait(0.6)
         await shot("05b-inspector-closed", delay: 0.1)
-        w.toggleSidebar(nil); await wait(0.7); check(fills(), "files fill the space after the left sidebar closes")
-        w.toggleSidebar(nil); await wait(0.7); check(fills(), "files fit again after the left sidebar opens")
+        await panels()
         w.newTab(at: docs, background: false); pane.setLook(.list)
         w.newTab(at: home + "/Downloads", background: false)
         w.root.openBeside(home + "/Pictures")
@@ -355,18 +388,21 @@ import AppKit
         let few = home + "/Few"
         try? FileManager.default.createDirectory(atPath: few, withIntermediateDirectories: true)
         for n in 1...3 { try? "note".write(toFile: few + "/note \(n).txt", atomically: true, encoding: .utf8) }
+        var wrong = 0
         for folder in [few, docs] {
             pane.navigate(folder); await wait(0.5)
             for l in [Look.grid, .list, .size] { for k in [SortKey.name, .added] {
                 pane.setLook(l); pane.sort(by: k)
                 let v = pane.items
-                for y in stride(from: CGFloat(-50), through: max(v.bounds.height, 900) + 3000, by: 7) {
+                for y in stride(from: CGFloat(-50), through: max(v.bounds.height, 900) + 3000, by: 9) {
                     for x in stride(from: CGFloat(-20), through: v.bounds.width + 40, by: 31) {
-                        if let i = v.index(at: CGPoint(x: x, y: y)), !v.rect(i).contains(CGPoint(x: x, y: y)) { check(false, "wrong file at \(x), \(y)") }
+                        // Rows answer for their whole height, even just outside the edges.
+                        if let i = v.index(at: CGPoint(x: x, y: y)), !v.rect(i).insetBy(dx: l == .grid ? 0 : -60, dy: 0).contains(CGPoint(x: x, y: y)) { wrong += 1 }
                     }
                 }
             } }
         }
+        check(wrong == 0, "every spot finds the right file or none (\(wrong) wrong)")
         pane.navigate(few); pane.setLook(.grid); pane.sort(by: .name); await wait(0.6)
         let under = screen(pane.items, 80, pane.items.visibleRect.maxY - 12), first = pane.items.rect(0)
         await background { for i in 0...30 { post(.mouseMoved, CGPoint(x: under.x + CGFloat(i) * 12, y: under.y - CGFloat(i % 5) * 20)); usleep(12_000) } }

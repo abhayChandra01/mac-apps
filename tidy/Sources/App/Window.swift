@@ -115,6 +115,7 @@ final class RootView: Box {
             guard let self else { return }
             self.panes.forEach { $0.needsLayout = true }
             self.layoutSubtreeIfNeeded()
+            self.panes.forEach { $0.items.reconfigure() }
         })
     }
 
