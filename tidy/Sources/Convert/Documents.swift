@@ -91,6 +91,8 @@ enum PDFs {
                     for r in m.rects {
                         let a = PDFAnnotation(bounds: r, forType: .highlight, withProperties: nil)
                         a.color = NSColor(srgbRed: 1, green: 0.88, blue: 0.3, alpha: 1)
+                        // Other apps find the corners here, in this order: top left, top right, bottom left, bottom right.
+                        a.quadrilateralPoints = [CGPoint(x: 0, y: r.height), CGPoint(x: r.width, y: r.height), .zero, CGPoint(x: r.width, y: 0)].map { NSValue(point: $0) }
                         page.addAnnotation(a)
                     }
                 } else { page.addAnnotation(Drawn(m)) }

@@ -314,7 +314,7 @@ do {
     check(PDFDocument(url: URL(fileURLWithPath: src))?.pageCount == 3 && PDFDocument(url: URL(fileURLWithPath: src))?.page(at: 0)?.rotation == 0, "the original PDF is untouched")
     let pics = convert([ed.made.first ?? ""], .png).made.first ?? ""
     let paper = TextEdit().paper, tw = Double(paper.width), th = Double(paper.height)
-    let yellow = color(pics + "/Page 02.png", 65 / tw, 1 - 305 / th), ink = color(pics + "/Page 02.png", 400 / tw, 1 - 300 / th)
+    let yellow = color(pics + "/Page 02.png", 200 / tw, 1 - 350 / th), ink = color(pics + "/Page 02.png", 400 / tw, 1 - 300 / th)
     check(yellow.count == 3 && yellow[0] > 220 && yellow[2] < 190, "a highlight is saved \(yellow)")
     check(ink.count == 3 && ink[0] < 90 && ink[2] < 140, "a signature is saved \(ink)")
     check(isRed(color(pics + "/Page 01.png", 0.5, 0.2)) && !isRed(color(pics + "/Page 01.png", 0.5, 0.8)), "a turned page is drawn turned")

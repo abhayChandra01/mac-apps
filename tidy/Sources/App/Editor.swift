@@ -153,7 +153,8 @@ final class CropView: Box {
         let r = shown
         let p = CGMutablePath(); p.addRect(inner); p.addRect(r); shade.path = p
         let l = CGMutablePath(); l.addRect(r)
-        for k in [CGFloat(1) / 3, 2 / 3] {
+        let thirds: [CGFloat] = [1.0 / 3, 2.0 / 3]
+        for k in thirds {
             l.move(to: CGPoint(x: r.minX + r.width * k, y: r.minY)); l.addLine(to: CGPoint(x: r.minX + r.width * k, y: r.maxY))
             l.move(to: CGPoint(x: r.minX, y: r.minY + r.height * k)); l.addLine(to: CGPoint(x: r.maxX, y: r.minY + r.height * k))
         }
