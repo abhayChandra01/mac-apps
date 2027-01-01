@@ -93,6 +93,8 @@ enum Prefs {
 enum Txt {
     static let body = NSFont.systemFont(ofSize: 12.5, weight: .regular)
     static let bodyMedium = NSFont.systemFont(ofSize: 12.5, weight: .medium)
+    static let heading = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
+    static let strong = NSFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold)
     static let small = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
     static let tiny = NSFont.systemFont(ofSize: 11, weight: .medium)
     static let title = NSFont.systemFont(ofSize: 15, weight: .semibold)
@@ -112,9 +114,13 @@ enum Txt {
         if lines > 1 && CTLineGetTypographicBounds(whole, nil, nil, nil) > Double(width) {
             let setter = CTTypesetterCreateWithAttributedString(text)
             let length = CFAttributedStringGetLength(text)
-            let first = CTTypesetterSuggestLineBreak(setter, 0, Double(width))
-            rows.append(CTTypesetterCreateLine(setter, CFRange(location: 0, length: first)))
-            if first < length { rows.append(cut(CTTypesetterCreateLine(setter, CFRange(location: first, length: length - first)))) }
+            var at = 0
+            while at < length && rows.count < lines - 1 {
+                let n = max(1, CTTypesetterSuggestLineBreak(setter, at, Double(width)))
+                rows.append(CTTypesetterCreateLine(setter, CFRange(location: at, length: n)))
+                at += n
+            }
+            if at < length { rows.append(cut(CTTypesetterCreateLine(setter, CFRange(location: at, length: length - at)))) }
         } else { rows = [cut(whole)] }
 
         let ascent = ceil(font.ascender), lineHeight = ceil(font.ascender - font.descender + 1)
@@ -296,6 +302,21 @@ enum TextCache {
         a.fromValue = NSValue(caTransform3D: m(from))
         a.toValue = NSValue(caTransform3D: m(to))
         layer.add(a, forKey: "scale")
+    }
+
+    /// Springs a layer from one frame to another. Position and height use the same spring, so the edge that
+    /// stays put really stays put while the other one bounces.
+    static func grow(_ layer: CALayer?, from a: CGRect, to b: CGRect, damping: CGFloat = 25) {
+        guard let layer, !reduced, a != b else { return }
+        let move = spring("position", stiffness: 340, damping: damping)
+        move.isAdditive = true
+        move.fromValue = NSValue(point: CGPoint(x: a.minX - b.minX, y: a.minY - b.minY))
+        move.toValue = NSValue(point: .zero)
+        let size = spring("bounds.size.height", stiffness: 340, damping: damping)
+        size.fromValue = a.height
+        size.toValue = b.height
+        layer.add(move, forKey: "growPosition")
+        layer.add(size, forKey: "growSize")
     }
 
     static func fade(_ layer: CALayer?, from: Float, to: Float, _ time: CFTimeInterval = 0.16, delay: CFTimeInterval = 0) {

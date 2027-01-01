@@ -99,6 +99,17 @@ import AppKit
     /// A slow screenshot in the middle of a drag counts as holding over the folder, and that opens it.
     static func back(_ path: String) async { if pane.folder != path { print("back from \(pane.folder)"); pane.navigate(path); await wait(0.6) } }
 
+    /// The file area is as wide as its pane, and a full grid row reaches the right edge.
+    static func fills() -> Bool {
+        let v = pane.items
+        guard abs(v.frame.width - pane.bounds.width) < 20, v.entries.count > 1 else { return false }
+        let firstRow = v.entries.indices.filter { v.rect($0).minY == v.rect(0).minY }
+        let free = v.frame.width - v.rect(firstRow.last!).maxX
+        if firstRow.count == v.entries.count || free < v.rect(0).width { return v.cell(for: v.entries[firstRow.last!])?.frame == v.rect(firstRow.last!) }
+        print("free space \(free) in \(v.frame.width)")
+        return false
+    }
+
     static func row(_ n: String) -> CGPoint {
         guard let i = pane.items.entries.firstIndex(where: { $0.name == n }) else {
             check(false, "\(n) should be listed in \(pane.folder), which shows \(pane.items.folder): \(pane.items.entries.map(\.name))")
@@ -156,16 +167,58 @@ import AppKit
         await wait(0.6)
         if let f = pane.items.entries.first(where: { $0.kind == .image }) { pick(f.name) }
         await shot("05-inspector", delay: 1.8)
+        let narrow = pane.items.frame.width, before0 = pane.bounds.width
         w.toggleInspector(nil)
+        print("right sidebar closing: pane \(before0) to \(pane.bounds.width), files \(narrow) to \(pane.items.frame.width) at once")
+        await wait(0.7)
+        check(fills(), "files fill the space again after the right sidebar closes")
+        await shot("05b-inspector-closed", delay: 0.1)
+        w.toggleSidebar(nil); await wait(0.7); check(fills(), "files fill the space after the left sidebar closes")
+        w.toggleSidebar(nil); await wait(0.7); check(fills(), "files fit again after the left sidebar opens")
         w.newTab(at: docs, background: false); pane.setLook(.list)
         w.newTab(at: home + "/Downloads", background: false)
         w.root.openBeside(home + "/Pictures")
         await shot("06-split", delay: 1.5)
         Shelf.shared.add([docs + "/Contract.docx", home + "/Pictures/Dunes.jpg", docs + "/Brand Guide.pdf"])
         await shot("07-shelf", delay: 1)
-        w.root.closeSplit()
-        pane.navigate(home); pane.setLook(.map)
-        await shot("08-map", delay: 2)
+        w.root.closeSplit(); await wait(0.4)
+        pane.navigate(docs); pane.setLook(.list); await wait(0.5)
+        let shelf = w.root.sidebar.shelf, low = shelf.frame
+        shelf.setOpen(true)
+        for n in 1...3 { await shot("07b-shelf-opening-\(n)", delay: 0.01) }
+        await shot("07c-shelf-open", delay: 0.9)
+        check(shelf.frame.minY < 60 && abs(shelf.frame.maxY - low.maxY) < 1 && shelf.frame.height > 300, "the shelf opens over the whole sidebar")
+        pane.setLook(.grid); await shot("07d-shelved-grid", delay: 1); pane.setLook(.list)
+        shelf.setOpen(false); await wait(0.6)
+        check(abs(shelf.frame.height - low.height) < 1, "and closes again")
+        Shelf.shared.clear(); await wait(0.4)
+        pane.navigate(home); pane.setLook(.size)
+        await shot("08-size", delay: 2)
+        let sizes = pane.items.entries.map { $0.size < 0 ? Sizes.shared.known[$0.path] ?? -1 : $0.size }
+        check(sizes == sizes.sorted(by: >) && (sizes.first ?? 0) > 0 && !sizes.contains(-1), "the Size view lists the biggest first, folders included \(sizes)")
+        pane.setLook(.list); await wait(0.3)
+        check(pane.order.key == .name && pane.items.entries.first?.name == pane.items.entries.sorted { Sorter.natural($0.name, $1.name) < 0 }.first { $0.isFolder }?.name, "leaving the Size view restores the usual order")
+        pane.navigate(docs); await wait(0.5)
+        pane.sort(by: .added); await wait(0.4)
+        check(pane.items.sections.first?.title == "Today" && !pane.order.ascending, "date added has dividers \(pane.items.sections)")
+        pick("Notes.md"); await shot("27-date-added")
+        w.show(SortPanel(pane, from: w.root.subviews.compactMap { $0 as? PaneView }.first!.subviews.compactMap { $0 as? SoftButton }.first { $0.toolTip == "Sort and view options" }!))
+        await shot("28-sort-panel")
+        w.root.subviews.compactMap { $0 as? Sheet }.forEach { $0.dismiss() }
+        pane.sort(by: .modified); pane.setLook(.grid); await shot("29-dividers-grid", delay: 1.2)
+        // Every file must be found again at its own place, dividers or not.
+        for l in [Look.grid, .list, .size] {
+            pane.setLook(l); await wait(0.3)
+            check(pane.items.entries.indices.allSatisfy { pane.items.index(at: CGPoint(x: pane.items.rect($0).midX, y: pane.items.rect($0).midY)) == $0 }, "clicks land on the right file in \(l)")
+        }
+        pane.setLook(.grid); await wait(0.3)
+        pane.items.select(IndexSet(integer: 0), lead: 0); w.window!.makeFirstResponder(pane.items)
+        for _ in 0..<40 { key(125, String(UnicodeScalar(NSDownArrowFunctionKey)!)) }
+        check((pane.items.selection.first ?? 0) >= (pane.items.sections.last?.start ?? 0), "arrow keys walk through every divider")
+        for _ in 0..<40 { key(126, String(UnicodeScalar(NSUpArrowFunctionKey)!)) }
+        check((pane.items.selection.first ?? 99) < (pane.items.sections.dropFirst().first?.start ?? 99), "and back to the top")
+        pane.sort(by: .kind); pane.setLook(.list); await shot("30-kinds")
+        pane.sort(by: .name); pane.items.deselect(); await wait(0.3)
         pane.navigate(docs); pane.setLook(.columns)
         await wait(0.6)
         w.window!.makeFirstResponder(pane.window!.firstResponder)
@@ -281,6 +334,23 @@ import AppKit
         pane.navigate(home + "/Pictures"); pane.setLook(.grid); await shot("18-dark-grid", delay: 2)
         pane.setLook(.list)
 
+        // The shelf with a real mouse.
+        pane.navigate(docs); await wait(0.8)
+        let s0 = w.root.sidebar.shelf
+        await mouse(row("Notes.md"), screen(s0, s0.bounds.midX, s0.bounds.midY)); await wait(0.8)
+        await mouse(row("Logo.svg"), screen(s0, s0.bounds.midX, s0.bounds.midY)); await wait(0.8)
+        check(Shelf.shared.paths == [docs + "/Notes.md", docs + "/Logo.svg"] && Paths.exists(docs + "/Notes.md"), "dragging files to the shelf keeps them where they are")
+        await shot("31-on-shelf", delay: 0.1)
+        await mouse([screen(s0, 60, 16)], drag: false); await wait(0.9)
+        check(s0.open, "clicking the shelf opens it")
+        // The newest file is the first row.
+        await mouse(screen(s0, 70, 50), row("Travel")); await wait(1.2)
+        check(Paths.exists(docs + "/Travel/Logo.svg") && Shelf.shared.paths == [docs + "/Notes.md"], "one file can be dragged out of the open shelf")
+        Ops.shared.undo(); await wait(0.9)
+        await back(docs)
+        Shelf.shared.clear(); await wait(0.5)
+        check(!s0.open && Paths.exists(docs + "/Logo.svg") && Paths.exists(docs + "/Notes.md"), "clearing the shelf closes it and leaves the files alone")
+
         // Speed and memory with a very large folder.
         let big = home + "/Big"
         for _ in 0..<2 {
@@ -316,6 +386,21 @@ import AppKit
             print(String(format: "scroll step, pass %d: average %.2f ms, worst %.2f ms, %d pane layouts, %@", pass, total / 300, worst, layouts, memory()))
         }
         await shot("24-scrolled", delay: 0.4)
+        let g0 = DispatchTime.now().uptimeNanoseconds
+        pane.sort(by: .added)
+        print(String(format: "sort 50,000 files by date added with dividers: %.0f ms, %@", ms(g0), memory()))
+        for pass in 1...3 {
+            var total = 0.0, worst = 0.0
+            for i in 0..<300 {
+                let a = DispatchTime.now().uptimeNanoseconds
+                pane.items.scroll(NSPoint(x: 0, y: CGFloat(i) * 61))
+                pane.items.tile()
+                CATransaction.flush()
+                let t = ms(a); worst = max(worst, t); total += t
+            }
+            print(String(format: "scroll step with dividers, pass %d: average %.2f ms, worst %.2f ms", pass, total / 300, worst))
+        }
+        pane.sort(by: .name)
         // Whole screens at a time, as a hard flick does.
         for pass in 1...3 {
             var flick = 0.0, flickWorst = 0.0

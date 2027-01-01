@@ -31,6 +31,17 @@ enum Format {
         "\(n.formatted()) \(n == 1 ? one : many ?? one + "s")"
     }
 
+    /// A path as people think of it, from a folder they know: "Desktop › Work › Plan.pdf".
+    static func trail(_ path: String, home: String = NSHomeDirectory()) -> String {
+        var p = path
+        let cloud = home + "/Library/Mobile Documents/com~apple~CloudDocs"
+        if p == home { return "Home" }
+        if Paths.isInside(p, cloud) { p = "iCloud Drive" + p.dropFirst(cloud.count) }
+        else if Paths.isInside(p, home) { p = String(p.dropFirst(home.count)) }
+        else if p.hasPrefix("/Volumes/") { p = String(p.dropFirst(9)) }
+        return p.split(separator: "/").joined(separator: " › ")
+    }
+
     /// Paths under the home folder read as "~/…".
     static func short(_ path: String) -> String {
         let home = NSHomeDirectory()

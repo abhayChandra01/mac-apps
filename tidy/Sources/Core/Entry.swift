@@ -24,6 +24,16 @@ enum Kind: UInt8, CaseIterable {
         }
     }
 
+    var plural: String {
+        switch self {
+        case .video, .audio, .code, .text: return title
+        case .other: return "Other Files"
+        case .pdf: return "PDFs"
+        case .disk: return "Disk Images"
+        default: return title + "s"
+        }
+    }
+
     private static let table: [String: Kind] = {
         let groups: [(Kind, String)] = [
             (.image, "png jpg jpeg heic heif gif webp tiff tif bmp svg ico icns raw cr2 cr3 nef arw dng avif psd ai eps sketch fig"),
@@ -66,7 +76,10 @@ struct Entry {
     var inode: UInt64
     var bits: UInt8
     var kind: Kind
+    /// When the file arrived in its folder.
+    var added: Int64 = 0
 
+    func time(_ k: SortKey) -> Int64 { k == .added ? (added > 0 ? added : created) : k == .created ? created : modified }
     var path: String { Paths.join(parent, name) }
     var url: URL { URL(fileURLWithPath: path, isDirectory: bits & Entry.dir != 0) }
     /// A folder the user can walk into. Packages such as apps count as files.

@@ -54,7 +54,7 @@ do {
         seed = seed &* 6364136223846793005 &+ 1442695040888963407
         big.append(e("\(["Scan", "img", "Ünder", "note"][Int(seed >> 60) % 4]) \(seed >> 40 % 5000).\(["jpg", "TXT", "pdf", ""][i % 4])", Int64(seed >> 50), folder: i % 9 == 0))
     }
-    for order in [SortOrder(), SortOrder(key: .name, ascending: false), SortOrder(key: .size), SortOrder(key: .kind, ascending: false, foldersFirst: false), SortOrder(key: .modified, ascending: false)] {
+    for order in [SortOrder(), SortOrder(key: .name, ascending: false), SortOrder(key: .size, grouped: false), SortOrder(key: .kind, ascending: false, foldersFirst: false), SortOrder(key: .modified, ascending: false, grouped: false)] {
         let fast = Sorter.sort(big, by: order)
         var ok = fast.count == big.count
         for i in 1..<fast.count where ok {
@@ -66,7 +66,7 @@ do {
                 ok = order.ascending ? c <= 0 : c >= 0
             case .size, .modified: ok = a.size == b.size || (a.size < b.size) == order.ascending
             case .kind: ok = a.kind == b.kind || (a.kind.rawValue < b.kind.rawValue) == order.ascending
-            case .created: break
+            case .created, .added: break
             }
         }
         check(ok && Set(fast.map(\.name)).count == Set(big.map(\.name)).count, "big sort by \(order.key) \(order.ascending)")
@@ -218,15 +218,47 @@ do {
     check((try? Pictures.run(.png, root + "/dup/s1")) == nil && clean(root), "not a picture")
 }
 
-// MARK: Treemap
+// MARK: Dividers and dates
 do {
-    let r = Treemap.layout([6, 6, 4, 3, 2, 2, 1], in: CGRect(x: 0, y: 0, width: 600, height: 400))
-    let areas: [CGFloat] = r.map { $0.width * $0.height }
-    let sum: CGFloat = areas.reduce(0, +)
-    check(abs(sum - 240_000) < 1, "total area")
-    check(abs(areas[0] - 60_000) < 1, "first area")
-    let board = CGRect(x: -0.01, y: -0.01, width: 600.02, height: 400.02)
-    check(r.allSatisfy { board.contains($0) }, "bounds")
+    var cal = Calendar(identifier: .gregorian); cal.timeZone = .current
+    func at(_ y: Int, _ m: Int, _ d: Int, _ h: Int = 12) -> Date { cal.date(from: DateComponents(year: y, month: m, day: d, hour: h))! }
+    func f(_ n: String, _ d: Date?, folder: Bool = false, size: Int64 = 1) -> Entry {
+        Entry(name: n, parent: "/t", size: folder ? -1 : size, modified: 5, created: 7, inode: 0, bits: folder ? Entry.dir : 0, kind: folder ? .folder : Kind.of(ext: Paths.ext(n)), added: d.map { Int64($0.timeIntervalSince1970) } ?? 0)
+    }
+    let now = at(2027, 1, 1, 15)
+    let list = [f("old.txt", at(2019, 5, 2)), f("nov.txt", at(2026, 11, 3)), f("now.txt", at(2027, 1, 1, 9)), f("Dir", at(2027, 1, 1, 8), folder: true), f("week.txt", at(2026, 12, 27)),
+                f("yes.txt", at(2026, 12, 31)), f("month.txt", at(2026, 12, 10)), f("first.txt", at(2026, 12, 1, 1)), f("nov2.txt", at(2026, 11, 9))]
+    let order = SortOrder(key: .added, ascending: false)
+    let s = Sorter.sort(list, by: order, now: now), g = Grouping(order, now: now, calendar: cal)!
+    check(s.map(\.name) == ["Dir", "now.txt", "yes.txt", "week.txt", "month.txt", "first.txt", "nov2.txt", "nov.txt", "old.txt"], "date added, folders first within a day \(s.map(\.name))")
+    let parts = g.sections(s) { $0.size }
+    check(parts.map(\.start) == [0, 2, 3, 4, 5, 6, 8] && parts.prefix(4).map(\.title) == ["Today", "Yesterday", "Previous 7 Days", "Previous 30 Days"] && parts[4].title.contains("2026") && parts[6].title == "2019", "dividers \(parts)")
+    let up = SortOrder(key: .added), su = Sorter.sort(list, by: up, now: now)
+    check(Grouping(up, now: now, calendar: cal)!.sections(su) { $0.size }.map(\.title) == parts.map(\.title).reversed(), "dividers, oldest first")
+    check(f("a", nil).time(.added) == 7 && f("a", nil).time(.modified) == 5, "date added falls back to created")
+    check(Grouping(SortOrder()) == nil && Grouping(SortOrder(key: .added, grouped: false)) == nil, "no dividers by name or when switched off")
+    let sizes = [f("s.txt", nil, size: 10), f("B", nil, folder: true), f("m.mov", nil, size: 50_000_000), f("A", nil, folder: true), f("l.mov", nil, size: 20_000_000_000)]
+    let bySize = SortOrder(key: .size, ascending: false), known: [String: Int64] = ["/t/A": 2_000_000_000]
+    let z = Sorter.sort(sizes, by: bySize, folderSizes: known)
+    check(z.map(\.name) == ["B", "l.mov", "A", "m.mov", "s.txt"], "size groups \(z.map(\.name))")
+    check(Grouping(bySize)!.sections(z) { $0.size < 0 ? known[$0.path] ?? -1 : $0.size }.map(\.title) == ["Folders", "Over 10 GB", "1 to 10 GB", "10 to 100 MB", "Under 1 MB"], "size dividers")
+    let flat = Sorter.sort(sizes, by: SortOrder(key: .size, ascending: false, foldersFirst: false, grouped: false), folderSizes: known)
+    check(flat.map(\.name) == ["l.mov", "A", "m.mov", "s.txt", "B"], "largest first, folders mixed in")
+    let kinds = Sorter.sort(sizes, by: SortOrder(key: .kind))
+    check(Grouping(SortOrder(key: .kind))!.sections(kinds) { $0.size }.map(\.title) == ["Folders", "Video", "Text"], "kind dividers")
+    // Windows saved by 0.2 must still open.
+    let saved = try JSONDecoder().decode(SortOrder.self, from: Data(#"{"key":"created","ascending":false,"foldersFirst":true}"#.utf8))
+    check(saved == SortOrder(key: .created, ascending: false), "older saved order")
+    // The date added is what Finder shows, and it changes when a file moves to another folder.
+    let d = dir("added/in"), p = file("added/a.txt")
+    var times = [timeval(tv_sec: 1_000_000_000, tv_usec: 0), timeval(tv_sec: 1_000_000_000, tv_usec: 0)]
+    utimes(p, &times)
+    rename(p, d + "/a.txt")
+    let e = try Scan.list(d, hidden: false)[0]
+    let shown = (try URL(fileURLWithPath: d + "/a.txt").resourceValues(forKeys: [.addedToDirectoryDateKey])).addedToDirectoryDate
+    check(e.modified == 1_000_000_000 && abs(e.added - Int64(shown?.timeIntervalSince1970 ?? 0)) <= 1 && abs(e.added - Int64(Date().timeIntervalSince1970)) < 60, "date added \(e.added) \(String(describing: shown))")
+    check(Format.trail("/Users/x/Desktop/Work/a.pdf", home: "/Users/x") == "Desktop › Work › a.pdf" && Format.trail("/Users/x", home: "/Users/x") == "Home" && Format.trail("/Volumes/USB/b", home: "/Users/x") == "USB › b"
+          && Format.trail("/Applications/Tidy.app", home: "/Users/x") == "Applications › Tidy.app" && Format.trail("/Users/x/Library/Mobile Documents/com~apple~CloudDocs/c", home: "/Users/x") == "iCloud Drive › c", "path from a known folder")
 }
 
 // MARK: Another disk

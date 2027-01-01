@@ -160,6 +160,10 @@ final class HeaderView: Box {
     var onSort: ((SortKey) -> Void)?
     var onResize: (() -> Void)?
     var locationTitle = false { didSet { needsLayout = true } }
+    /// The Size view has two columns of its own.
+    var sizes = false { didSet { if sizes != oldValue { needsLayout = true; window?.invalidateCursorRects(for: self) } } }
+    /// The date column follows the sorting, so sorting by Date Added shows that date.
+    private var dateKey: SortKey { order.key.isDate ? order.key : .modified }
     private let labels = [SortKey.name, .modified, .size, .kind].map { ($0, TextLayer()) }
     private let arrow = Quiet()
     init() {
@@ -170,6 +174,7 @@ final class HeaderView: Box {
     required init?(coder: NSCoder) { fatalError() }
     override func applyTheme() { needsLayout = true }
     private func rects() -> [(SortKey, CGRect)] {
+        if sizes { return [(.name, CGRect(x: 54, y: 0, width: 120, height: 0)), (.size, CGRect(x: bounds.width - 18 - 46, y: 0, width: 46, height: 0))] }
         let c = Columns(width: bounds.width, location: locationTitle)
         return [(.name, c.name), (.modified, c.date), (.size, c.size), (.kind, c.kind)].compactMap { k, r in r.map { (k, $0) } }
     }
@@ -179,8 +184,8 @@ final class HeaderView: Box {
         arrow.contents = nil
         for (k, l) in labels {
             guard let r = rects[k] else { l.clear(); continue }
-            let on = order.key == k
-            l.set(k == .kind && locationTitle ? "Location" : k.title, .systemFont(ofSize: 10.5, weight: on ? .semibold : .medium), on ? T.second : T.third, width: r.width, scale: scale)
+            let on = order.key == k || k == .modified && order.key.isDate
+            l.set(k == .kind && locationTitle ? "Location" : k == .modified ? dateKey.title : k.title, .systemFont(ofSize: 10.5, weight: on ? .semibold : .medium), on ? T.second : T.third, width: r.width, scale: scale)
             l.place(r.minX, (bounds.height - l.bounds.height) / 2)
             if on, let img = Sym.image(order.ascending ? "chevron.up" : "chevron.down", 7.5, .bold, T.second, scale: scale) {
                 arrow.contents = img
@@ -189,9 +194,9 @@ final class HeaderView: Box {
             }
         }
     }
-    private func edge(at x: CGFloat) -> SortKey? { rects().first { $0.0 != .name && abs($0.1.minX - 7 - x) < 5 }?.0 }
+    private func edge(at x: CGFloat) -> SortKey? { sizes ? nil : rects().first { $0.0 != .name && abs($0.1.minX - 7 - x) < 5 }?.0 }
     override func resetCursorRects() {
-        for (k, r) in rects() where k != .name { addCursorRect(CGRect(x: r.minX - 12, y: 0, width: 10, height: bounds.height), cursor: .resizeLeftRight) }
+        for (k, r) in rects() where k != .name && !sizes { addCursorRect(CGRect(x: r.minX - 12, y: 0, width: 10, height: bounds.height), cursor: .resizeLeftRight) }
     }
     override var mouseDownCanMoveWindow: Bool { false }
     override func mouseDown(with e: NSEvent) {
@@ -205,6 +210,6 @@ final class HeaderView: Box {
             window?.invalidateCursorRects(for: self)
             return
         }
-        if let hit = rects().first(where: { p.x >= $0.1.minX - 6 && p.x < $0.1.maxX + 8 }) { onSort?(hit.0) }
+        if let hit = rects().first(where: { p.x >= $0.1.minX - 6 && p.x < $0.1.maxX + 8 }) { onSort?(hit.0 == .modified ? dateKey : hit.0) }
     }
 }

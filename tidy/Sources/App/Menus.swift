@@ -92,9 +92,15 @@ import AppKit
             add(m, "Command Palette", #selector(BrowserWindow.palette(_:)), "k")
         }
         menu("View") { m in
-            for (i, (t, s)) in [("List", #selector(PaneView.lookList(_:))), ("Grid", #selector(PaneView.lookGrid(_:))), ("Columns", #selector(PaneView.lookColumns(_:))), ("Size Map", #selector(PaneView.lookMap(_:)))].enumerated() {
+            for (i, (t, s)) in [("List", #selector(PaneView.lookList(_:))), ("Grid", #selector(PaneView.lookGrid(_:))), ("Columns", #selector(PaneView.lookColumns(_:))), ("Size", #selector(PaneView.lookSize(_:)))].enumerated() {
                 add(m, t, s, "\(i + 1)", [.command, .control])
             }
+            let sort = m.addItem(withTitle: "Sort By", action: nil, keyEquivalent: ""), keys = NSMenu()
+            for (i, k) in SortKey.allCases.enumerated() { add(keys, k.title, #selector(PaneView.sortBy(_:)), "\(i + 1)", [.command, .option]).representedObject = k.rawValue }
+            keys.addItem(.separator())
+            add(keys, "Dividers", #selector(PaneView.toggleGrouped(_:)))
+            add(keys, "Folders First", #selector(PaneView.toggleFoldersFirst(_:)))
+            sort.submenu = keys
             m.addItem(.separator())
             add(m, "Split View", #selector(BrowserWindow.toggleSplit(_:)), "\\")
             add(m, "Switch Pane", #selector(BrowserWindow.focusOtherPane(_:)), "\\", [.command, .control])

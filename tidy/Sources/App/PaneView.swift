@@ -16,8 +16,8 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
     private(set) var state = PaneState(path: NSHomeDirectory())
     private let backButton = SoftButton("chevron.left", tip: "Back"), forwardButton = SoftButton("chevron.right", tip: "Forward")
     private let pathBar = PathBar()
-    private let looks = Segments(symbols: [("list.bullet", "List"), ("square.grid.2x2", "Grid"), ("rectangle.split.3x1", "Columns"), ("square.split.bottomrightquarter", "Size map")])
-    private let more = SoftButton("ellipsis", tip: "Sort and view options")
+    private let looks = Segments(symbols: [("list.bullet", "List"), ("square.grid.2x2", "Grid"), ("rectangle.split.3x1", "Columns"), ("chart.bar.xaxis", "Biggest first")])
+    private let more = SoftButton("arrow.up.arrow.down", tip: "Sort and view options")
     private let search = SoftField("Search. Try kind:pdf, >10mb or date:week", symbol: "magnifyingglass")
     private let closeSearch = SoftButton("xmark", tip: "Close search")
     private let chips = ChipBar()
@@ -25,7 +25,8 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
     private let scroll = NSScrollView()
     let items = ItemsView()
     private var columns: ColumnsView?
-    private var map: MapView?
+    /// The Size view sorts on its own, biggest first, and leaves the folder's usual order alone.
+    private var sizeUp = false
     private let empty = EmptyView()
     private let footer = FooterView()
     private var all: [Entry] = []
@@ -36,7 +37,7 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
     private var everywhere = false
     private var hits: [Entry] = []
     private var sizeRefresh = false
-    private var recent = false
+    private var recent = false, comparing = false
     private var failure: FSError?
     private(set) var focused = true
     /// Softens the line where rows slide under the column titles.
@@ -53,10 +54,14 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
         scroll.autohidesScrollers = true
         scroll.borderType = .noBorder
         scroll.contentView.postsBoundsChangedNotifications = true
+        scroll.contentView.postsFrameChangedNotifications = true
         items.host = self
         for v in [backButton, forwardButton, pathBar, looks, more, header, scroll, empty, footer] as [NSView] { addSubview(v) }
         for v in [search, closeSearch, chips] as [NSView] { v.isHidden = true; addSubview(v) }
         NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
+        NotificationCenter.default.addObserver(self, selector: #selector(resized), name: NSView.frameDidChangeNotification, object: scroll.contentView)
+        NotificationCenter.default.addObserver(self, selector: #selector(shelfChanged), name: Shelf.changed, object: nil)
+        more.symbolSize = 11.5
         edge.actions = ["opacity": NSNull(), "colors": NSNull(), "bounds": NSNull(), "position": NSNull()]
         edge.startPoint = CGPoint(x: 0.5, y: 0)
         edge.endPoint = CGPoint(x: 0.5, y: 1)
@@ -78,10 +83,7 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
         more.action = { [weak self] in self?.showOptions() }
         header.onSort = { [weak self] k in
             guard let self else { return }
-            var o = self.state.order
-            // Dates and sizes are most useful from the top down.
-            if o.key == k { o.ascending.toggle() } else { o.key = k; o.ascending = k == .name || k == .kind }
-            self.setOrder(o)
+            if self.order.key == k { self.sort(ascending: !self.order.ascending) } else if !self.sizing { self.sort(by: k) }
         }
         header.onResize = { [weak self] in self?.items.reconfigure() }
         search.onChange = { [weak self] _ in self?.runSearch() }
@@ -108,8 +110,10 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
         forwardButton.frame = CGRect(x: 32, y: 8, width: 24, height: 24)
         let narrow = w < 380
         looks.isHidden = narrow || searching
-        looks.frame = CGRect(x: w - 8 - 26 - 4 - 116, y: 8, width: 116, height: 24)
-        more.frame = CGRect(x: w - 34, y: 8, width: 26, height: 24)
+        more.title = searching || w < 540 ? nil : sizing ? order.key.directions[order.ascending ? 0 : 1] : order.key.title
+        let wide = more.title == nil ? 26 : more.fitting + 4
+        looks.frame = CGRect(x: w - 8 - wide - 4 - 116, y: 8, width: 116, height: 24)
+        more.frame = CGRect(x: w - 8 - wide, y: 8, width: wide, height: 24)
         let right = narrow ? w - 38 : looks.frame.minX - 8
         pathBar.frame = CGRect(x: 60, y: 6, width: max(20, right - 60), height: 28)
         search.frame = CGRect(x: 60, y: 6, width: max(60, w - 60 - 66), height: 28)
@@ -117,7 +121,7 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
         var y = bar
         chips.frame = CGRect(x: 0, y: y, width: w, height: 30)
         if searching { y += 32 }
-        let list = state.look == .list || searching
+        let list = state.look == .list || state.look == .size || searching
         header.isHidden = !list
         if list { header.frame = CGRect(x: 0, y: y, width: w, height: 22); y += 22 }
         let foot: CGFloat = 30
@@ -127,7 +131,6 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
         // Titles line up with the rows even when a mouse makes the scroll bar take up room.
         if list { header.frame.size.width = scroll.contentView.bounds.width }
         columns?.frame = body
-        map?.frame = body.insetBy(dx: 8, dy: 2)
         empty.frame = body
         footer.frame = CGRect(x: 0, y: bounds.height - foot, width: w, height: foot)
         edge.frame = CGRect(x: 0, y: body.minY, width: w, height: 12)
@@ -136,6 +139,15 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
         items.tile()
         fadeEdge()
     }
+    @objc private func resized() {
+        guard !fitting else { return }
+        fitting = true
+        items.fit()
+        items.tile()
+        fitting = false
+    }
+    private var fitting = false
+    @objc private func shelfChanged() { items.repaint(); columns?.repaint() }
     @objc private func scrolled() { items.tile(); fadeEdge() }
     private func fadeEdge() {
         let y = scroll.isHidden ? 0 : scroll.contentView.bounds.minY
@@ -184,7 +196,6 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
         if searching { endSearch(reload: false) }
         state = s
         looks.selected = s.look.rawValue
-        header.order = s.order
         load(change: .none, select: s.selected, scrollTo: s.scroll)
     }
 
@@ -238,7 +249,7 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
     /// Reads the folder off the main thread, then shows it.
     private func load(change: ItemsView.Change, select: [String] = [], scrollTo: Double? = nil) {
         token += 1
-        let t = token, path = state.path, hidden = Prefs.hidden, order = state.order, known = Sizes.shared.known
+        let t = token, path = state.path, hidden = Prefs.hidden, order = self.order, known = Sizes.shared.known
         let isNew = items.folder != path
         if isNew || watcher == nil {
             watcher = Watcher(path) { [weak self] in MainActor.assumeIsolated { self?.diskChanged() } }
@@ -269,20 +280,20 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
 
     private func present(_ change: ItemsView.Change) {
         items.showLocation = searching
-        items.look = searching ? .list : state.look == .grid ? .grid : .list
+        items.look = searching ? .list : state.look == .grid || sizing ? state.look : .list
+        items.grouping = recent ? SortOrder(key: .modified, ascending: false) : comparing || sizing || state.look == .columns && !searching ? nil : order
+        items.dateKey = order.key.isDate ? order.key : .modified
         header.locationTitle = searching
+        header.sizes = sizing
+        header.order = order
         let shown = searching ? hits : all
-        let special = !searching && (state.look == .columns || state.look == .map)
+        let special = !searching && state.look == .columns
         scroll.isHidden = special
         if !special { items.show(shown, change: change) }
         if !searching && state.look == .columns {
             if columns == nil { let c = ColumnsView(pane: self); addSubview(c, positioned: .below, relativeTo: empty); columns = c }
             columns?.show(state.path, all)
         } else { columns?.removeFromSuperview(); columns = nil }
-        if !searching && state.look == .map {
-            if map == nil { let m = MapView(pane: self); addSubview(m, positioned: .below, relativeTo: empty); map = m }
-            map?.show(all)
-        } else { map?.removeFromSuperview(); map = nil }
         if special && !items.entries.isEmpty { items.show([]) }
         updateCut()
         updateEmpty()
@@ -323,17 +334,47 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
         state.look = l
         looks.selected = l.rawValue
         let picked = Set(current.map(\.name))
+        // Columns have no dividers and the Size view has its own order.
+        all = Sorter.sort(all, by: order, folderSizes: Sizes.shared.known)
         present(.layout)
-        if !picked.isEmpty && (l == .list || l == .grid) { items.select(names: picked) }
+        if !picked.isEmpty && l != .columns { items.select(names: picked) }
         measureFolders()
         root?.changed()
         window?.makeFirstResponder(l == .columns ? columns?.focus : items)
     }
     func setOrder(_ o: SortOrder) {
         state.order = o
-        header.order = o
-        all = Sorter.sort(all, by: o, folderSizes: Sizes.shared.known)
-        if searching { hits = Sorter.sort(hits, by: o, folderSizes: Sizes.shared.known) }
+        comparing = false
+        rearrange()
+    }
+    /// What the files on screen are sorted by.
+    var order: SortOrder {
+        if searching { return state.order }
+        if state.look == .size { return SortOrder(key: .size, ascending: sizeUp, foldersFirst: false, grouped: false) }
+        var o = state.order
+        if state.look == .columns { o.grouped = false }
+        return o
+    }
+    private var sizing: Bool { state.look == .size && !searching }
+    /// Picking a sorting in the Size view goes back to the list, where it applies.
+    func sort(by k: SortKey) {
+        if sizing { if k == .size { return }; setLook(.list) }
+        var o = state.order
+        if o.key == k { return }
+        o.key = k
+        o.ascending = k.startsAscending
+        setOrder(o)
+    }
+    func sort(ascending up: Bool) {
+        if sizing { sizeUp = up; rearrange(); return }
+        var o = state.order
+        o.ascending = up
+        setOrder(o)
+    }
+    private func rearrange() {
+        let known = Sizes.shared.known
+        all = Sorter.sort(all, by: order, folderSizes: known)
+        if searching && !recent { hits = Sorter.sort(hits, by: order, folderSizes: known) }
         present(.live)
         measureFolders()
         root?.changed()
@@ -341,11 +382,12 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
     @objc func lookList(_ s: Any?) { setLook(.list) }
     @objc func lookGrid(_ s: Any?) { setLook(.grid) }
     @objc func lookColumns(_ s: Any?) { setLook(.columns) }
-    @objc func lookMap(_ s: Any?) { setLook(.map) }
+    @objc func lookSize(_ s: Any?) { setLook(.size) }
     @objc func sortBy(_ s: NSMenuItem) {
         guard let k = (s.representedObject as? String).flatMap(SortKey.init) else { return }
-        header.onSort?(k)
+        sort(by: k)
     }
+    @objc func toggleGrouped(_ s: Any?) { var o = state.order; o.grouped.toggle(); setOrder(o) }
     @objc func toggleFoldersFirst(_ s: Any?) { var o = state.order; o.foldersFirst.toggle(); setOrder(o) }
     @objc func biggerIcons(_ s: Any?) { iconStep(16) }
     @objc func smallerIcons(_ s: Any?) { iconStep(-16) }
@@ -354,30 +396,13 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
         root?.panes.forEach { $0.items.show($0.items.entries, change: .layout) }
     }
 
-    private func showOptions() {
-        let m = NSMenu()
-        for k in SortKey.allCases {
-            let i = m.addItem(withTitle: "Sort by \(k.title)", action: #selector(sortBy(_:)), keyEquivalent: "")
-            i.representedObject = k.rawValue
-            i.state = state.order.key == k ? .on : .off
-        }
-        m.addItem(withTitle: "Folders First", action: #selector(toggleFoldersFirst(_:)), keyEquivalent: "").state = state.order.foldersFirst ? .on : .off
-        m.addItem(.separator())
-        m.addItem(withTitle: "Folder Sizes", action: #selector(BrowserWindow.toggleFolderSizes(_:)), keyEquivalent: "").state = Prefs.folderSizes ? .on : .off
-        m.addItem(withTitle: "Hidden Files", action: #selector(BrowserWindow.toggleHidden(_:)), keyEquivalent: "").state = Prefs.hidden ? .on : .off
-        m.addItem(withTitle: "Roomy Rows", action: #selector(BrowserWindow.toggleRoomy(_:)), keyEquivalent: "").state = Prefs.roomy ? .on : .off
-        if state.look == .grid {
-            m.addItem(.separator())
-            m.addItem(withTitle: "Bigger Icons", action: #selector(biggerIcons(_:)), keyEquivalent: "")
-            m.addItem(withTitle: "Smaller Icons", action: #selector(smallerIcons(_:)), keyEquivalent: "")
-        }
-        window?.makeFirstResponder(items)
-        m.popUp(positioning: nil, at: NSPoint(x: 0, y: more.bounds.height + 6), in: more)
-    }
+    /// The button names the current sorting, and opens the panel that changes it.
+    private func showOptions() { root?.focus(self); root?.window_?.show(SortPanel(self, from: more)) }
 
     private func measureFolders() {
-        guard state.look == .map || (Prefs.folderSizes && state.look == .list && !searching) || state.order.key == .size && Prefs.folderSizes else { return }
-        Sizes.shared.want(all.filter { $0.isFolder && !$0.isLink }.map(\.path)) { [weak self] in self?.sizesArrived() }
+        // Sorting by size means little without the folders, so they are measured then too.
+        guard !searching, state.look != .columns, order.key == .size || Prefs.folderSizes && state.look == .list else { return }
+        Sizes.shared.want(all.filter { $0.size < 0 && !$0.isLink }.map(\.path)) { [weak self] in self?.sizesArrived() }
     }
     /// Results come in bursts, so they are shown a few times a second at most.
     private func sizesArrived() {
@@ -386,15 +411,14 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
             guard let self else { return }
             self.sizeRefresh = false
-            if self.state.order.key == .size && self.state.look != .map && !self.searching {
-                self.all = Sorter.sort(self.all, by: self.state.order, folderSizes: Sizes.shared.known)
+            if self.order.key == .size && self.state.look != .columns && !self.searching {
+                self.all = Sorter.sort(self.all, by: self.order, folderSizes: Sizes.shared.known)
                 self.items.show(self.all, change: .live)
             } else { self.items.measuredChanged() }
-            self.map?.show(self.all)
             self.updateFooter()
         }
     }
-    func itemsMeasured(_ e: Entry) -> Int64? { Prefs.folderSizes || state.look == .map ? Sizes.shared.known[e.path] : nil }
+    func itemsMeasured(_ e: Entry) -> Int64? { Prefs.folderSizes || order.key == .size ? Sizes.shared.known[e.path] : nil }
 
     func prefsChanged() { load(change: .live); needsLayout = true }
 
@@ -403,6 +427,8 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
     @objc func find(_ s: Any?) {
         if searching { window?.makeFirstResponder(search.field); return }
         searching = true
+        // The list may have been in the Size view's order.
+        if state.look == .size || state.look == .columns { all = Sorter.sort(all, by: order, folderSizes: Sizes.shared.known) }
         hits = all
         for v in [search, closeSearch, chips] as [NSView] { v.isHidden = false; Motion.fade(v.layer, from: 0, to: 1, 0.16) }
         pathBar.isHidden = true
@@ -419,7 +445,7 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
         searcher?.cancel(); searcher = nil
         searching = false
         everywhere = false
-        recent = false
+        recent = false; comparing = false
         search.text = ""
         search.field.placeholderString = "Search. Try kind:pdf, >10mb or date:week"
         for v in [search, closeSearch, chips] as [NSView] { v.isHidden = true }
@@ -432,6 +458,7 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
     private func runSearch() {
         searcher?.cancel()
         searcher = nil
+        comparing = false
         var q = Query(search.text)
         q.kinds.formUnion(chips.active)
         if q.isEmpty && !everywhere { hits = all; present(.none); return }
@@ -494,6 +521,7 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
         searcher?.cancel()
         let job = Searcher(root: dir)
         searcher = job
+        comparing = true
         hits = []
         search.text = ""
         search.field.placeholderString = "Files with identical contents"
@@ -533,7 +561,7 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
 
     /// What commands act on, whichever layout is showing.
     var current: [Entry] {
-        if !searching { if let c = columns { return c.selected }; if let m = map { return m.selected } }
+        if !searching, let c = columns { return c.selected }
         return items.selected
     }
 
@@ -544,11 +572,17 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
         if sel.isEmpty {
             var t = Format.count(list.count, searching ? "result" : "item")
             if searching && searcher != nil { t += " so far" }
+            if order.key == .size && !searching && items.total > 0 { t += "  ·  " + Format.bytes(items.total) }
             footer.set(t, free: searching ? nil : FileJob.freeSpace(state.path), selected: 0, extract: false)
         } else {
-            let bytes = sel.reduce(Int64(0)) { $0 + max(0, $1.isFolder ? known[$1.path] ?? 0 : $1.size) }
-            footer.set("\(sel.count.formatted()) selected" + (bytes > 0 ? "  ·  " + Format.bytes(bytes) : ""), free: nil, selected: sel.count, extract: sel.allSatisfy(FileActions.canExtract))
+            let bytes = sel.reduce(Int64(0)) { $0 + max(0, $1.size < 0 ? known[$1.path] ?? 0 : $1.size) }
+            footer.set("\(sel.count.formatted()) selected" + (bytes > 0 ? "  ·  " + Format.bytes(bytes) : ""), free: nil, where_: trail(sel), selected: sel.count, extract: sel.allSatisfy(FileActions.canExtract))
         }
+    }
+    /// Where the selection is, from a folder people know. Several files show the folder they share.
+    private func trail(_ sel: [Entry]) -> String {
+        if sel.count == 1 { return Format.trail(sel[0].path) }
+        return Set(sel.map(\.parent)).count == 1 ? Format.trail(sel[0].parent) : ""
     }
     private func footerAction(_ a: FooterView.Action) {
         switch a {
@@ -667,7 +701,7 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
         let list = current
         if list.count > 1 { root?.window_?.show(RenameSheet(list) { [weak self] names in self?.load(change: .live, select: names) }); return }
         guard let e = list.first else { return }
-        if state.look == .columns || state.look == .map { setLook(.list) }
+        if state.look == .columns { setLook(.list) }
         if let i = items.entries.firstIndex(where: { $0.path == e.path }) { items.beginRename(i) }
     }
     @objc func duplicate(_ s: Any?) {
@@ -895,7 +929,10 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
         case #selector(lookList(_:)): i.state = state.look == .list ? .on : .off; return true
         case #selector(lookGrid(_:)): i.state = state.look == .grid ? .on : .off; return true
         case #selector(lookColumns(_:)): i.state = state.look == .columns ? .on : .off; return true
-        case #selector(lookMap(_:)): i.state = state.look == .map ? .on : .off; return true
+        case #selector(lookSize(_:)): i.state = state.look == .size ? .on : .off; return true
+        case #selector(sortBy(_:)): i.state = i.representedObject as? String == order.key.rawValue ? .on : .off; return true
+        case #selector(toggleGrouped(_:)): i.state = state.order.grouped ? .on : .off; return true
+        case #selector(toggleFoldersFirst(_:)): i.state = state.order.foldersFirst ? .on : .off; return true
         case #selector(extract(_:)): return n > 0 && current.allSatisfy(FileActions.canExtract)
         case #selector(paste(_:)), #selector(pasteMoving(_:)):
             return NSPasteboard.general.availableType(from: [.fileURL, .png, .tiff, .string]) != nil

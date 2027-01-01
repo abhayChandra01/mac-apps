@@ -1,7 +1,7 @@
 import AppKit
 import QuickLookThumbnailing
 
-enum Look: Int, Codable, CaseIterable { case list, grid, columns, map }
+enum Look: Int, Codable, CaseIterable { case list, grid, columns, size }
 
 /// Column positions for the list. The header and the rows share them, so they always line up.
 struct Columns {
@@ -25,7 +25,7 @@ struct Columns {
 
 struct RowState: Equatable {
     var selected = false, joinsAbove = false, joinsBelow = false
-    var active = true, cut = false, hover = false, dropTarget = false, opened = false
+    var active = true, cut = false, shelved = false, hover = false, dropTarget = false, opened = false
     /// Being dragged right now, so the row steps back while its card follows the pointer.
     var lifted = false
 }
@@ -34,6 +34,8 @@ struct RowState: Equatable {
 final class ItemView: Box {
     private let bg = Quiet(), icon = Quiet(), name = TextLayer(), date = TextLayer(), size = TextLayer(), kind = TextLayer()
     private let bar = Quiet(), chevron = Quiet(), pill = Quiet()
+    /// Marks files that are on the shelf. Made only for the few that need it.
+    private var badge: Quiet?
     private var dots: [Quiet] = []
     private var request: QLThumbnailGenerator.Request?
     private var wanted = ""
@@ -43,7 +45,9 @@ final class ItemView: Box {
     private var iconSide: CGFloat = 18
     private var where_: String?
     private var measured: Int64?
-    private var share: CGFloat = 0
+    private var share: CGFloat = 0, part = 0.0
+    private var lines = 2, dateKey = SortKey.modified
+    private var room: CGFloat = 0
     private var tags: [Int] = []
 
     init() {
@@ -61,15 +65,16 @@ final class ItemView: Box {
     required init?(coder: NSCoder) { fatalError() }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    func configure(_ e: Entry, look: Look, iconSide: CGFloat, location: String?, measured: Int64?, share: CGFloat, state: RowState) {
+    func configure(_ e: Entry, look: Look, iconSide: CGFloat, location: String?, measured: Int64?, share: CGFloat, part: Double, lines: Int, dateKey: SortKey, state: RowState) {
         let changed = entry?.path != e.path || entry?.modified != e.modified || self.look != look || self.iconSide != iconSide
         if changed { stopLoading(); tags = Tags.dots(e.path) }
         entry = e
         self.look = look; self.iconSide = iconSide; self.where_ = location; self.measured = measured; self.share = share
+        self.part = part; self.lines = lines; self.dateKey = dateKey
         self.state = state
         if changed { loadIcon() }
         render()
-        setAccessibilityLabel([e.name, e.kind.title, e.isFolder ? nil : Format.bytes(e.size)].compactMap { $0 }.joined(separator: ", "))
+        setAccessibilityLabel([e.name, e.kind.title, bytes.map(Format.bytes), state.shelved ? "on the shelf" : nil].compactMap { $0 }.joined(separator: ", "))
         setAccessibilitySelected(state.selected)
     }
 
@@ -78,7 +83,11 @@ final class ItemView: Box {
         let was = state
         state = s
         // In the grid a selected name turns white on its pill, so the text is drawn again.
-        if look == .grid && (s.selected != was.selected || s.active != was.active) { render() } else { paint() }
+        if s.shelved != was.shelved || look == .grid && (s.selected != was.selected || s.active != was.active) { render() } else { paint() }
+        if s.shelved != was.shelved {
+            for l in [icon, name] as [CALayer] { Motion.fade(l, from: s.shelved ? 1 : ItemView.resting, to: l.opacity, 0.25) }
+            if s.shelved { Motion.scale(badge, from: 0.3, damping: 16) }
+        }
         if s.lifted != was.lifted { Motion.fade(layer, from: s.lifted ? 1 : 0.4, to: s.lifted ? 0.4 : 1, 0.16) }
         if s.dropTarget != was.dropTarget {
             icon.transform = s.dropTarget ? CATransform3DMakeScale(1.14, 1.14, 1) : CATransform3DIdentity
@@ -97,7 +106,10 @@ final class ItemView: Box {
         let t = Tags.dots(e.path)
         if t != tags { tags = t; render() }
     }
-    func setMeasured(_ v: Int64, share: CGFloat) { measured = v; self.share = share; render() }
+    private static let resting: Float = 0.36
+    private var bytes: Int64? { entry.flatMap { $0.size < 0 ? measured : $0.size } }
+    /// True when the name doesn't fit, so hovering shows all of it.
+    var clipped: Bool { entry.map { Txt.width($0.name, Txt.body) > room * 0.96 } ?? false }
     override func applyTheme() { if entry != nil { loadIcon(); render() } }
     override func setFrameSize(_ s: NSSize) { let old = frame.size; super.setFrameSize(s); if s != old && entry != nil { render() } }
 
@@ -109,6 +121,7 @@ final class ItemView: Box {
         icon.transform = CATransform3DIdentity
         alphaValue = 1
         pill.isHidden = true
+        badge?.removeFromSuperlayer(); badge = nil
         layer?.removeAllAnimations()
         icon.removeAllAnimations()
         name.clear(); date.clear(); size.clear(); kind.clear()
@@ -182,10 +195,33 @@ final class ItemView: Box {
         let dim = e.isHidden ? T.second : T.text
         if look == .grid {
             let w = bounds.width - 12
-            name.set(e.name, Txt.body, state.selected && state.active ? CGColor(gray: 1, alpha: 1) : dim, width: w, lines: 2, centered: true, scale: scale)
+            room = w * CGFloat(lines)
+            name.set(e.name, Txt.body, state.selected && state.active ? CGColor(gray: 1, alpha: 1) : dim, width: w, lines: lines, centered: true, scale: scale)
             name.place((bounds.width - name.bounds.width) / 2, iconBox.maxY + 6)
             date.clear(); size.clear(); kind.clear()
             bar.isHidden = true
+            chevron.contents = nil
+        } else if look == .size {
+            // Name and size on top, and below them how much of the folder this item takes up.
+            let left = nameLeft, right = bounds.width - 18, big: CGFloat = 78
+            let facts: CGFloat = bounds.width > 560 ? 190 : 0
+            room = max(40, right - big - facts - left - 12 - (tags.isEmpty ? 0 : CGFloat(tags.count) * 5 + 9) - (state.shelved ? 18 : 0))
+            name.set(e.name, Txt.body, dim, width: room, scale: scale)
+            name.place(left, 6)
+            size.set(bytes.map(Format.bytes) ?? "…", Txt.strong, bytes == nil ? T.third : T.text, width: big, scale: scale)
+            size.place(right - size.bounds.width, 6)
+            if facts > 0 {
+                let what = e.kind == .other && !e.ext.isEmpty ? e.ext.uppercased() : e.kind.title
+                kind.set("\(what)  ·  \(Format.date(e.modified))", Txt.small, T.second, width: facts - 12, scale: scale, truncate: .end, shared: true)
+                kind.place(right - big - facts, 7)
+            } else { kind.clear() }
+            let percent = part * 100
+            if (bytes ?? 0) > 0 {
+                date.set(percent < 1 ? "<1%" : "\(Int(percent.rounded()))%", Txt.small, T.third, width: 40, scale: scale, shared: true)
+                date.place(right - date.bounds.width, 24)
+            } else { date.clear() }
+            bar.isHidden = (bytes ?? 0) <= 0
+            bar.frame = CGRect(x: left, y: 29, width: max(4, (right - 48 - left) * share), height: 4)
             chevron.contents = nil
         } else {
             let c = Columns(width: bounds.width, nameOnly: look == .columns, location: where_ != nil)
@@ -193,12 +229,13 @@ final class ItemView: Box {
             let dotsWidth = tags.isEmpty ? 0 : CGFloat(tags.count) * 5 + 9
             var nameWidth = c.name.width - dotsWidth
             if look == .columns { nameWidth -= 14 }
+            if state.shelved { nameWidth -= 18 }
+            room = nameWidth
             name.set(e.name, Txt.body, dim, width: nameWidth, scale: scale)
             name.place(c.name.minX, mid - name.bounds.height / 2)
-            put(date, c.date, Format.date(e.modified), mid)
+            put(date, c.date, Format.date(e.time(dateKey)), mid)
             put(kind, c.kind, where_ ?? (e.isFolder ? "Folder" : e.kind == .other && !e.ext.isEmpty ? e.ext.uppercased() : e.kind.title), mid, where_ == nil ? .end : .start)
-            let bytes = e.isFolder ? measured : e.size
-            put(size, c.size, bytes.map(Format.bytes) ?? (e.isFolder ? "–" : ""), share > 0 ? mid - 2 : mid)
+            put(size, c.size, bytes.map(Format.bytes) ?? "–", share > 0 ? mid - 2 : mid)
             if let r = c.size, share > 0 {
                 bar.isHidden = false
                 bar.frame = CGRect(x: r.minX, y: mid + 6.5, width: max(3, (r.width - 4) * share), height: 2.5)
@@ -210,7 +247,22 @@ final class ItemView: Box {
             } else { chevron.contents = nil }
         }
         placeDots()
+        placeBadge()
         paint()
+    }
+
+    private var nameLeft: CGFloat { look == .size ? 54 : 38 }
+
+    private func placeBadge() {
+        guard state.shelved, let img = Sym.image("tray.and.arrow.down.fill", look == .grid ? 18 : 9.5, .medium, T.second, scale: scale) else { badge?.removeFromSuperlayer(); badge = nil; return }
+        let b = badge ?? Quiet()
+        if badge == nil { layer?.addSublayer(b); badge = b }
+        b.contents = img
+        let w = CGFloat(img.width) / scale, h = CGFloat(img.height) / scale
+        let dots = tags.isEmpty ? 0 : CGFloat(tags.count) * 5 + 9
+        b.frame = look == .grid
+            ? CGRect(x: (iconBox.midX - w / 2).rounded(), y: (iconBox.midY - h / 2 + 3).rounded(), width: w, height: h)
+            : CGRect(x: (name.frame.maxX + dots + 7).rounded(), y: (name.frame.midY - h / 2).rounded(), width: w, height: h)
     }
 
     private func put(_ t: TextLayer, _ r: CGRect?, _ s: String, _ mid: CGFloat, _ cut: CTLineTruncationType = .end) {
@@ -236,7 +288,7 @@ final class ItemView: Box {
             let x = CGFloat(i) * 5
             d.position = look == .grid
                 ? CGPoint(x: iconBox.maxX - 2 - x, y: iconBox.maxY - 4)
-                : CGPoint(x: name.frame.maxX + 11 + x, y: bounds.height / 2)
+                : CGPoint(x: name.frame.maxX + 11 + x, y: name.frame.midY)
         }
     }
 
@@ -268,16 +320,19 @@ final class ItemView: Box {
             : s.selected ? (s.active && look != .grid ? T.select : T.selectIdle) : s.opened ? T.selectIdle : s.hover ? T.hover : nil
         let alpha: CGFloat = s.lifted ? 0.4 : 1
         if alphaValue != alpha { alphaValue = alpha }
-        bar.backgroundColor = T.accent.withAlphaComponent(T.dark ? 0.55 : 0.4).cgColor
-        let o: Float = s.cut ? 0.4 : entry?.isHidden == true ? 0.7 : 1
-        icon.opacity = o
-        name.opacity = s.cut ? 0.4 : 1
+        if look == .size, let e = entry { bar.backgroundColor = Art.kindColor(e.kind).withAlphaComponent(s.shelved ? 0.3 : 0.8).cgColor; bar.cornerRadius = 2 }
+        else { bar.backgroundColor = T.accent.withAlphaComponent(T.dark ? 0.55 : 0.4).cgColor; bar.cornerRadius = 1.25 }
+        let faint: Float = s.shelved ? ItemView.resting : s.cut ? 0.4 : 1
+        icon.opacity = min(faint, entry?.isHidden == true ? 0.7 : 1)
+        name.opacity = faint
+        for l in [date, size, kind] { l.opacity = s.shelved ? 0.5 : 1 }
     }
 
     /// Where the rename field goes.
     var nameFrame: CGRect {
         look == .grid
             ? CGRect(x: 4, y: iconBox.maxY + 3, width: bounds.width - 8, height: 22)
+            : look == .size ? CGRect(x: nameLeft - 5, y: 3, width: room + 6, height: 22)
             : CGRect(x: Columns(width: bounds.width, nameOnly: look == .columns).name.minX - 5, y: (bounds.height - 22) / 2,
                      width: Columns(width: bounds.width, nameOnly: look == .columns).name.width + 6, height: 22)
     }

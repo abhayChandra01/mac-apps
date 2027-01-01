@@ -5,7 +5,7 @@ import Foundation
 enum Scan {
     // Declared here because the C macros import with mixed signedness.
     private static let cName: UInt32 = 0x1, cType: UInt32 = 0x8, cCreated: UInt32 = 0x200, cModified: UInt32 = 0x400
-    private static let cFlags: UInt32 = 0x40000, cFileID: UInt32 = 0x0200_0000, cError: UInt32 = 0x2000_0000, cReturned: UInt32 = 0x8000_0000
+    private static let cFlags: UInt32 = 0x40000, cFileID: UInt32 = 0x0200_0000, cAdded: UInt32 = 0x1000_0000, cError: UInt32 = 0x2000_0000, cReturned: UInt32 = 0x8000_0000
     private static let fLength: UInt32 = 0x200
     private static let bufferSize = 128 * 1024
 
@@ -17,6 +17,7 @@ enum Scan {
         var flags: UInt32
         var inode: UInt64
         var size: Int64
+        var added: Int64 = 0
     }
 
     /// Calls `body` for each child. Return false from `body` to stop early.
@@ -27,7 +28,7 @@ enum Scan {
 
         var want = attrlist()
         want.bitmapcount = 5
-        want.commonattr = cReturned | cName | cType | cCreated | cModified | cFlags | cFileID | cError
+        want.commonattr = cReturned | cName | cType | cCreated | cModified | cFlags | cFileID | cAdded | cError
         want.fileattr = fLength
         let buffer = UnsafeMutableRawPointer.allocate(byteCount: bufferSize, alignment: 16)
         defer { buffer.deallocate() }
@@ -60,6 +61,8 @@ enum Scan {
                 if common & cModified != 0 { raw.modified = p.loadUnaligned(as: Int64.self); p += 16 }
                 if common & cFlags != 0 { raw.flags = p.loadUnaligned(as: UInt32.self); p += 4 }
                 if common & cFileID != 0 { raw.inode = p.loadUnaligned(as: UInt64.self); p += 8 }
+                // Not every disk format keeps this date. Those files fall back to the day they were made.
+                if common & cAdded != 0 { raw.added = p.loadUnaligned(as: Int64.self); p += 16 }
                 if file & fLength != 0 { raw.size = p.loadUnaligned(as: Int64.self) }
                 if name != nil && !failed && !body(raw) { return }
                 item += length
@@ -82,7 +85,7 @@ enum Scan {
         if bits & Entry.dir != 0 && Kind.packageExts.contains(ext) { bits |= Entry.package }
         let isFolder = bits & (Entry.dir | Entry.package) == Entry.dir
         return Entry(name: name, parent: parent, size: bits & Entry.dir != 0 ? -1 : raw.size, modified: raw.modified,
-                     created: raw.created, inode: raw.inode, bits: bits, kind: isFolder ? .folder : Kind.of(ext: ext))
+                     created: raw.created, inode: raw.inode, bits: bits, kind: isFolder ? .folder : Kind.of(ext: ext), added: raw.added)
     }
 
     static func list(_ path: String, hidden: Bool) throws -> [Entry] {

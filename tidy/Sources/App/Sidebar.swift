@@ -140,100 +140,241 @@ final class PlaceRow: Box {
     static let shared = Shelf()
     static let changed = Notification.Name("tidy.shelf")
     private(set) var paths: [String] = Prefs.shelf.filter(Paths.exists)
+    /// The same paths, for the quick "is this file on the shelf" that every row asks.
+    private(set) lazy var held = Set(paths)
     func add(_ list: [String]) {
-        for p in list where !paths.contains(p) { paths.append(p) }
+        for p in list where held.insert(p).inserted { paths.append(p) }
         save()
     }
     func remove(_ list: Set<String>) { paths.removeAll { list.contains($0) }; save() }
     func clear() { paths = []; save() }
-    private func save() { Prefs.shelf = paths; NotificationCenter.default.post(name: Shelf.changed, object: nil) }
+    /// Forgets files that have since been moved or deleted.
+    func prune() { let here = paths.filter(Paths.exists); if here.count != paths.count { paths = here; save() } }
+    private func save() { held = Set(paths); Prefs.shelf = paths; NotificationCenter.default.post(name: Shelf.changed, object: nil) }
 }
 
+/// One file on the shelf. Clicks and drags are handled by the shelf itself.
+final class ShelfRow: Box {
+    let path: String
+    private let entry: Entry?
+    private let icon = Quiet(), name = TextLayer(), detail = TextLayer()
+    private let drop = SoftButton("xmark", tip: "Take off the shelf")
+    var full = false { didSet { if full != oldValue { needsLayout = true } } }
+
+    init(_ path: String) {
+        self.path = path
+        entry = Scan.stat(path)
+        super.init(radius: 7)
+        for l in [icon, name, detail] as [CALayer] { layer?.addSublayer(l) }
+        icon.contentsGravity = .resizeAspect
+        drop.symbolSize = 8
+        drop.tint = { T.third }
+        drop.action = { Shelf.shared.remove([path]) }
+        addSubview(drop)
+        toolTip = Format.trail(path)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.cell)
+        setAccessibilityLabel(Paths.name(path))
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func applyTheme() { needsLayout = true }
+    override func hitTest(_ p: NSPoint) -> NSView? { let h = super.hitTest(p); return h === self ? nil : h }
+
+    private func twoLines(_ width: CGFloat) -> Bool { Txt.width(Paths.name(path), Txt.body) > width - 66 }
+    func tall(_ width: CGFloat) -> CGFloat { full ? (twoLines(width) ? 58 : 42) : 27 }
+    var image: CGImage? { icon.contents.map { $0 as! CGImage } }
+    var iconFrame: CGRect { icon.frame }
+
+    override func layout() {
+        super.layout()
+        let side: CGFloat = full ? 28 : 18, left: CGFloat = full ? 44 : 34
+        icon.frame = CGRect(x: full ? 9 : 10, y: ((bounds.height - side) / 2).rounded(), width: side, height: side)
+        icon.contentsScale = scale
+        if let e = entry {
+            icon.contents = Thumbs.shared.cached(e, size: side, scale: scale) ?? Art.icon(for: e, size: side, scale: scale)
+            if Thumbs.wants(e), Thumbs.shared.cached(e, size: side, scale: scale) == nil {
+                _ = Thumbs.shared.load(e, size: side, scale: scale) { [weak self] in self?.icon.contents = $0 }
+            }
+        }
+        drop.isHidden = !full
+        drop.frame = CGRect(x: bounds.width - 23, y: ((bounds.height - 18) / 2).rounded(), width: 18, height: 18)
+        let lines = full && twoLines(bounds.width) ? 2 : 1
+        name.set(Paths.name(path), Txt.body, T.text, width: bounds.width - left - (full ? 24 : 8), lines: lines, scale: scale)
+        guard full else { detail.clear(); name.place(left, (bounds.height - name.bounds.height) / 2); return }
+        let bytes = entry.flatMap { $0.size < 0 ? Sizes.shared.known[path] : $0.size }
+        detail.set([bytes.map(Format.bytes), Format.trail(Paths.parent(path))].compactMap { $0 }.joined(separator: "  ·  "), Txt.small, T.third, width: bounds.width - left - 24, scale: scale, truncate: .end)
+        name.place(left, (bounds.height - name.bounds.height - detail.bounds.height) / 2)
+        detail.place(left, name.frame.maxY)
+    }
+}
+
+/// Small, it lists the newest files at the foot of the sidebar. Open, it takes over the whole sidebar.
 final class ShelfView: Box, NSDraggingSource {
-    private let title = Label("Shelf", Txt.tiny, { T.third }), hint = Label("", Txt.small, { T.third })
+    private let title = Label("Shelf", Txt.tiny, { T.second }), hint = Label("", Txt.small, { T.third }), rest = Label("", Txt.small, { T.third })
     private let clear = SoftButton("xmark", tip: "Clear shelf") { Shelf.shared.clear() }
-    private var layers: [Quiet] = []
+    private let expand = SoftButton("chevron.up", tip: "Open the shelf")
+    private lazy var moveButton = Sheet.primary("Move here") { [weak self] in self?.moveHere() }
+    private lazy var copyButton = Sheet.plain("Copy here") { [weak self] in self?.copyHere() }
+    private let scroll = NSScrollView(), content = Box()
+    private var rows: [ShelfRow] = []
     private var dropping = false
+    private var dragged: [String] = []
+    private(set) var open = false
     weak var root: RootView?
+    private let few = 3, many = 300
 
     init() {
         super.init(radius: 10)
+        layer?.masksToBounds = true
         clear.symbolSize = 8.5
-        for v in [title, hint, clear] as [NSView] { addSubview(v) }
+        expand.symbolSize = 9.5
+        expand.action = { [weak self] in self.map { $0.setOpen(!$0.open) } }
+        scroll.documentView = content
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.scrollerStyle = .overlay
+        scroll.autohidesScrollers = true
+        for v in [scroll, title, hint, rest, clear, expand, copyButton, moveButton] as [NSView] { addSubview(v) }
         hint.centered = true
         registerForDraggedTypes(Drag.types)
         NotificationCenter.default.addObserver(self, selector: #selector(changed), name: Shelf.changed, object: nil)
-        toolTip = "Drop files here to carry them to another folder"
+        fillRows()
     }
     required init?(coder: NSCoder) { fatalError() }
-    var tall: CGFloat { Shelf.shared.paths.isEmpty ? 34 : 86 }
+
+    var tall: CGFloat {
+        let n = Shelf.shared.paths.count
+        return n == 0 ? 34 : 30 + CGFloat(min(n, few)) * 27 + (n > few ? 20 : 0) + 6
+    }
+
+    /// Newest first. Rows for files that stay are kept, so only new ones animate in.
+    private func fillRows() {
+        let want = Array(Shelf.shared.paths.reversed().prefix(open ? many : few))
+        var old = Dictionary(uniqueKeysWithValues: rows.map { ($0.path, $0) })
+        rows = want.map { p in
+            let r = old.removeValue(forKey: p) ?? ShelfRow(p)
+            r.full = open
+            if r.superview == nil { content.addSubview(r) }
+            return r
+        }
+        old.values.forEach { $0.removeFromSuperview() }
+        needsLayout = true
+    }
+
     @objc private func changed() {
-        Motion.views(0.26) { superview?.needsLayout = true; superview?.layoutSubtreeIfNeeded() }
+        if open && Shelf.shared.paths.isEmpty { setOpen(false); return }
+        let before = Set(rows.map(\.path)), places = Dictionary(uniqueKeysWithValues: rows.map { ($0.path, $0.frame) })
+        fillRows()
+        settle()
+        for r in rows {
+            if let was = places[r.path] { Motion.slide(r.layer, from: CGPoint(x: 0, y: was.minY - r.frame.minY)) }
+            else if !before.contains(r.path) { Motion.fade(r.layer, from: 0, to: 1, 0.2); Motion.scale(r.layer, from: 0.8, damping: 18) }
+        }
+    }
+
+    /// Springs up over the whole sidebar, and back down again.
+    func setOpen(_ on: Bool) {
+        guard on != open else { return }
+        open = on
+        if on { Shelf.shared.prune() }
+        expand.symbol = on ? "chevron.down" : "chevron.up"
+        expand.toolTip = on ? "Close the shelf" : "Open the shelf"
+        fillRows()
+        settle()
+        for (i, r) in rows.prefix(14).enumerated() {
+            Motion.fade(r.layer, from: 0, to: 1, 0.18, delay: Double(i) * 0.018)
+            Motion.slide(r.layer, from: CGPoint(x: 0, y: on ? 16 : -10))
+        }
+    }
+
+    private func settle() {
+        let was = frame
+        superview?.needsLayout = true
+        superview?.layoutSubtreeIfNeeded()
         needsLayout = true
         layoutSubtreeIfNeeded()
-        for (i, l) in layers.enumerated() { Motion.scale(l, from: 0.7 + CGFloat(i) * 0.05, damping: 18) }
+        if was.height > 0 { Motion.grow(layer, from: was, to: frame, damping: open ? 23 : 27) }
     }
+
     override func applyTheme() { needsLayout = true }
     override func layout() {
         super.layout()
-        let paths = Shelf.shared.paths
-        setFill(dropping ? T.select : paths.isEmpty ? (T.dark ? CGColor(gray: 1, alpha: 0.035) : CGColor(gray: 0, alpha: 0.028)) : T.hover, soft: true)
-        clear.isHidden = paths.isEmpty
-        title.isHidden = paths.isEmpty
-        title.text = "Shelf  ·  \(paths.count)"
-        title.frame = CGRect(x: 11, y: 7, width: bounds.width - 40, height: 14)
-        clear.frame = CGRect(x: bounds.width - 25, y: 5, width: 18, height: 18)
-        hint.text = paths.isEmpty ? (dropping ? "Drop to keep here" : "Drop files to hold") : ""
-        hint.frame = CGRect(x: 0, y: 0, width: bounds.width, height: bounds.height)
-        layers.forEach { $0.removeFromSuperlayer() }
-        layers = []
-        // The newest files fan out, like cards in a hand.
-        let show = Array(paths.suffix(5)), side: CGFloat = 40
-        let step = min(28, (bounds.width - 28 - side) / CGFloat(max(1, show.count - 1)))
-        for (i, p) in show.enumerated() {
-            guard let e = Scan.stat(p) else { continue }
-            let l = Quiet()
-            l.contentsGravity = .resizeAspect
-            l.contentsScale = scale
-            l.contents = Thumbs.shared.cached(e, size: side, scale: scale) ?? Art.icon(for: e, size: side, scale: scale)
-            l.frame = CGRect(x: 12 + CGFloat(i) * step, y: 32, width: side, height: side)
-            l.transform = CATransform3DMakeRotation((CGFloat(i) - CGFloat(show.count - 1) / 2) * 0.05, 0, 0, 1)
-            layer?.addSublayer(l)
-            layers.append(l)
-            if l.contents != nil, Thumbs.wants(e), Thumbs.shared.cached(e, size: side, scale: scale) == nil {
-                _ = Thumbs.shared.load(e, size: side, scale: scale) { [weak l] in l?.contents = $0 }
-            }
-        }
+        let n = Shelf.shared.paths.count, none = n == 0, w = bounds.width
+        setFill(dropping ? T.select : none ? (T.dark ? CGColor(gray: 1, alpha: 0.035) : CGColor(gray: 0, alpha: 0.028)) : T.hover, soft: true)
+        for v in [clear, title, expand, scroll] as [NSView] { v.isHidden = none }
+        title.text = "Shelf  ·  \(n)"
+        title.frame = CGRect(x: 11, y: 8, width: w - 60, height: 14)
+        expand.frame = CGRect(x: w - 45, y: 6, width: 20, height: 18)
+        clear.frame = CGRect(x: w - 24, y: 6, width: 18, height: 18)
+        hint.text = none ? (dropping ? "Drop to keep here" : "Drop files to hold") : ""
+        hint.frame = CGRect(x: 0, y: 0, width: w, height: none ? bounds.height : 0)
+        rest.isHidden = none || open || n <= few
+        rest.text = "\(n - few) more"
+        rest.frame = CGRect(x: 34, y: 30 + CGFloat(few) * 27, width: w - 44, height: 18)
+        moveButton.isHidden = !open; copyButton.isHidden = !open
+        let half = (w - 22) / 2
+        moveButton.frame = CGRect(x: 8, y: bounds.height - 38, width: half, height: 30)
+        copyButton.frame = CGRect(x: 14 + half, y: bounds.height - 38, width: half, height: 30)
+        scroll.frame = CGRect(x: 0, y: 30, width: w, height: max(0, open ? bounds.height - 30 - 46 : CGFloat(min(n, few)) * 27))
+        var y: CGFloat = 0
+        for r in rows { let h = r.tall(w - 8); r.frame = CGRect(x: 4, y: y, width: w - 8, height: h); y += h }
+        content.frame = CGRect(x: 0, y: 0, width: w, height: max(y, scroll.bounds.height))
     }
+
+    // MARK: Taking files out
+
     override var mouseDownCanMoveWindow: Bool { false }
+    /// Buttons take their own clicks. Everything else, rows included, belongs to the shelf.
+    override func hitTest(_ p: NSPoint) -> NSView? { super.hitTest(p).map { $0 is SoftButton ? $0 : self } }
+    override func scrollWheel(with e: NSEvent) { if open { scroll.scrollWheel(with: e) } else { super.scrollWheel(with: e) } }
+    /// Small, the shelf moves as one pile. Open, a row can be picked on its own and the title still takes everything.
     override func mouseDown(with e: NSEvent) {
-        let paths = Shelf.shared.paths
-        guard !paths.isEmpty else { return }
+        let all = Shelf.shared.paths
+        guard !all.isEmpty else { return }
+        let p = content.convert(e.locationInWindow, from: nil)
+        let row = open && scroll.frame.contains(convert(e.locationInWindow, from: nil)) ? rows.first { $0.frame.contains(p) } : nil
         while let n = window?.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
-            if n.type == .leftMouseUp { menu(for: e).map { NSMenu.popUpContextMenu($0, with: e, for: self) }; return }
+            if n.type == .leftMouseUp {
+                if let r = row { root?.active.navigate(Paths.parent(r.path), select: [Paths.name(r.path)]) } else if !open { setOpen(true) }
+                return
+            }
             if hypot(n.locationInWindow.x - e.locationInWindow.x, n.locationInWindow.y - e.locationInWindow.y) > 4 { break }
         }
-        let items = paths.compactMap { p -> NSDraggingItem? in
-            guard let en = Scan.stat(p), let img = Art.icon(for: en, size: 40, scale: scale) else { return nil }
-            let d = NSDraggingItem(pasteboardWriter: URL(fileURLWithPath: p) as NSURL)
-            d.setDraggingFrame(CGRect(x: 12, y: 32, width: 40, height: 40), contents: NSImage(cgImage: img, size: NSSize(width: 40, height: 40)))
+        dragged = row.map { [$0.path] } ?? all
+        let shown = Dictionary(uniqueKeysWithValues: rows.map { ($0.path, $0) })
+        let items = dragged.filter(Paths.exists).map { path -> NSDraggingItem in
+            let d = NSDraggingItem(pasteboardWriter: URL(fileURLWithPath: path) as NSURL)
+            let at = convert(e.locationInWindow, from: nil)
+            if let r = shown[path], let img = r.image {
+                d.setDraggingFrame(r.convert(r.iconFrame, to: self), contents: NSImage(cgImage: img, size: r.iconFrame.size))
+            } else { d.setDraggingFrame(CGRect(x: at.x, y: at.y, width: 1, height: 1), contents: nil) }
             return d
         }
-        guard !items.isEmpty else { return }
+        guard !items.isEmpty else { Shelf.shared.prune(); return }
         beginDraggingSession(with: items, event: e, source: self).draggingFormation = .pile
     }
     override func menu(for e: NSEvent) -> NSMenu? {
+        guard !Shelf.shared.paths.isEmpty else { return nil }
         let m = NSMenu()
         for (t, a) in [("Move All Here", #selector(moveHere)), ("Copy All Here", #selector(copyHere)), ("Clear Shelf", #selector(clearAll))] {
             m.addItem(withTitle: t, action: a, keyEquivalent: "").target = self
         }
         return m
     }
-    @objc private func moveHere() { root?.active.transfer(.move, Shelf.shared.paths, to: root!.active.folder); Shelf.shared.clear() }
-    @objc private func copyHere() { root?.active.transfer(.copy, Shelf.shared.paths, to: root!.active.folder); Shelf.shared.clear() }
+    @objc private func moveHere() { send(.move) }
+    @objc private func copyHere() { send(.copy) }
+    private func send(_ mode: FileJob.Mode) {
+        guard let pane = root?.active else { return }
+        let list = Shelf.shared.paths.filter(Paths.exists)
+        if !list.isEmpty { pane.transfer(mode, list, to: pane.folder) }
+        Shelf.shared.clear()
+    }
     @objc private func clearAll() { Shelf.shared.clear() }
     func draggingSession(_ s: NSDraggingSession, sourceOperationMaskFor c: NSDraggingContext) -> NSDragOperation { [.copy, .move, .generic] }
-    func draggingSession(_ s: NSDraggingSession, endedAt p: NSPoint, operation: NSDragOperation) { if operation != [] { Shelf.shared.clear() } }
+    func draggingSession(_ s: NSDraggingSession, endedAt p: NSPoint, operation: NSDragOperation) { if operation != [] { Shelf.shared.remove(Set(dragged)) } }
+
+    // MARK: Putting files in
+
     override func draggingEntered(_ i: NSDraggingInfo) -> NSDragOperation {
         if i.draggingSource as? ShelfView === self || Drag.list(i).isEmpty { return [] }
         dropping = true
@@ -249,7 +390,7 @@ final class SidebarView: Box {
     weak var root: RootView? { didSet { shelf.root = root } }
     private var rows: [PlaceRow] = []
     private let content = Box(), scroll = NSScrollView()
-    private let shelf = ShelfView()
+    let shelf = ShelfView()
     private var locationsTitle = Label("Locations", Txt.tiny, { T.third })
     private var split = 0
     private var on = ""
@@ -314,9 +455,12 @@ final class SidebarView: Box {
     }
     override func layout() {
         super.layout()
-        let top: CGFloat = 44, tall = shelf.tall
+        // Open, the shelf covers everything under the window buttons and the places step out of sight.
+        let top: CGFloat = 44, tall = shelf.open ? max(120, bounds.height - top - 10) : shelf.tall
+        let seen: CGFloat = shelf.open ? 0 : 1
+        if scroll.alphaValue != seen { Motion.views(0.16) { scroll.animator().alphaValue = seen } }
         shelf.frame = CGRect(x: 10, y: bounds.height - tall - 10, width: bounds.width - 12, height: tall)
-        scroll.frame = CGRect(x: 0, y: top, width: bounds.width, height: max(0, shelf.frame.minY - top - 8))
+        scroll.frame = CGRect(x: 0, y: top, width: bounds.width, height: max(0, (shelf.open ? bounds.height - shelf.tall - 10 : shelf.frame.minY) - top - 8))
         var y: CGFloat = 4
         for (i, r) in rows.enumerated() {
             if i == split { y += 12; locationsTitle.frame = CGRect(x: 18, y: y, width: 120, height: 16); y += 20 }

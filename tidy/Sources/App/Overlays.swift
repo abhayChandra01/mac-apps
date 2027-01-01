@@ -28,11 +28,13 @@ class Sheet: Box {
     override func layout() {
         super.layout()
         let w = min(cardWidth, bounds.width - 40), h = min(cardHeight, bounds.height - 40)
-        card.frame = CGRect(x: ((bounds.width - w) / 2).rounded(), y: (top ?? (bounds.height - h) * 0.42).rounded(), width: w, height: h)
+        let at = place(CGSize(width: w, height: h))
+        card.frame = CGRect(x: at.x.rounded(), y: at.y.rounded(), width: w, height: h)
         card.layer?.shadowPath = CGPath(roundedRect: card.bounds, cornerWidth: 16, cornerHeight: 16, transform: nil)
         arrange(card.bounds)
     }
     func arrange(_ b: CGRect) {}
+    func place(_ size: CGSize) -> CGPoint { CGPoint(x: (bounds.width - size.width) / 2, y: top ?? (bounds.height - size.height) * 0.42) }
     func appear() {
         Motion.fade(layer, from: 0, to: 1, 0.14)
         Motion.scale(card.layer, from: 0.95, stiffness: 520, damping: 32)

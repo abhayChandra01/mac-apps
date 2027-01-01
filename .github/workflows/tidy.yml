@@ -11,7 +11,7 @@ concurrency:
 jobs:
   mac:
     runs-on: xcode-27
-    timeout-minutes: 15
+    timeout-minutes: 18
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -38,7 +38,7 @@ jobs:
           export HOME_DEMO=/Users/Shared/abhay
           clang -fobjc-arc Tools/vdisplay.m -framework AppKit -o /tmp/vdisplay && (/tmp/vdisplay & sleep 2)
           (CFFIXED_USER_HOME=$HOME_DEMO TIDY_OUT=/tmp/out ./build/Tidy-driver 2>&1 | tee /tmp/out/driver.log) & D=$!
-          for i in $(seq 110); do sleep 1; kill -0 $D 2>/dev/null || break; done
+          for i in $(seq 170); do sleep 1; kill -0 $D 2>/dev/null || break; done
           if kill -0 $D 2>/dev/null; then echo TIMEOUT; sample Tidy-driver 1 -file /tmp/out/sample.txt; screencapture -x /tmp/out/zz-stuck.png; pkill Tidy-driver; fi
           CFFIXED_USER_HOME=$HOME_DEMO TIDY_HOLD=1 ./build/Tidy-driver 2>&1 | grep -E 'hold|idle|symbol|launch' | tee /tmp/out/variants.txt
           (CFFIXED_USER_HOME=$HOME_DEMO TIDY_HOLD=long ./build/Tidy-driver >/dev/null 2>&1 &) ; sleep 6; P=$(pgrep Tidy-driver)

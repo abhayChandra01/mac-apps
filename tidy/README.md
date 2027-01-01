@@ -15,10 +15,12 @@ A small, fast file manager for Mac. Native Swift and AppKit, with no web view an
 |---|---|
 | Tabs and windows | ⌘T, ⌘1 to ⌘9, ⇧⌘T to reopen a closed tab |
 | Split view | ⌘\ shows two folders. ⌥⌘M moves the selection across, ⌃⌘C copies it |
-| Four looks | List, grid, columns and a size map of what fills a folder (⌃⌘1 to ⌃⌘4) |
+| Four looks | List, grid, columns and Size, which lists the biggest files and folders first (⌃⌘1 to ⌃⌘4) |
+| Sorting | Name, size, date added, modified, created or kind (⌥⌘1 to ⌥⌘6), with dividers such as Today and Yesterday |
 | Command palette | ⌘K jumps to any folder or runs any command by name |
 | Search | ⌘F. Also understands `kind:pdf`, `>10mb`, `ext:txt` and `date:week` |
-| Shelf | ⌘S parks files in the sidebar while you find where they belong |
+| Shelf | ⌘S or a drag parks files in the sidebar while you find where they belong. Parked files turn gray in their folder. Open the shelf over the whole sidebar to take files out one by one |
+| Path | Select something to see its size and its path, starting from a folder you know |
 | Undo for files | ⌘Z reverses copies, moves, renames, replacements and Trash |
 | Batch rename | ⇧⌘R on several files: replace, number or patterns, with a live preview |
 | Duplicates | Finds files with identical contents and preselects the extra copies |

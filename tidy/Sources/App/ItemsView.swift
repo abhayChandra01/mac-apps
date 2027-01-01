@@ -46,6 +46,18 @@ final class ItemsView: Box, NSDraggingSource, NSTextFieldDelegate {
     private var editing: Entry?
     private var typed = "", typedAt = Date.distantPast
     private var largest: Int64 = 0
+    private(set) var total: Int64 = 0
+    /// Set before `show` to divide the files, for example by day.
+    var grouping: SortOrder?
+    /// Which date the list shows.
+    var dateKey = SortKey.modified
+    private(set) var sections: [Section] = []
+    /// Where the first row of each section starts.
+    private var tops: [CGFloat] = []
+    private var bottom: CGFloat = 0, packed = false
+    private var measuredFor: (n: Int, h: CGFloat) = (0, 0)
+    private var heads: [Int: SectionHead] = [:]
+    private var nameLines = 2
     private var lifting = false, dropHover = false
     /// Where files were just dropped, so they can fly from there to their rows.
     private var arrival: (point: CGPoint, time: Date)?
@@ -67,35 +79,81 @@ final class ItemsView: Box, NSDraggingSource, NSTextFieldDelegate {
 
     // MARK: Geometry
 
-    var rowHeight: CGFloat { Prefs.roomy ? 32 : 26 }
-    var iconSide: CGFloat { look == .grid ? CGFloat(Prefs.gridSize) : Prefs.roomy ? 20 : 18 }
+    var rowHeight: CGFloat { look == .size ? 44 : Prefs.roomy ? 32 : 26 }
+    var iconSide: CGFloat { look == .grid ? CGFloat(Prefs.gridSize) : look == .size ? 28 : Prefs.roomy ? 20 : 18 }
+    private let headHeight: CGFloat = 30
+    private var unit: CGFloat { look == .grid ? cellSize.height : rowHeight }
     private let pad: CGFloat = 6
-    private var cellSize: CGSize { CGSize(width: iconSide + 40, height: iconSide + 48) }
+    private var cellSize: CGSize { CGSize(width: iconSide + 46, height: iconSide + 16 + 17 * CGFloat(nameLines)) }
     private var perRow: Int { look == .grid ? max(1, Int((bounds.width - 2 * pad) / cellSize.width)) : 1 }
 
+    /// Sections are few, so finding one is a handful of comparisons however many files there are.
+    private func last(_ n: Int, _ test: (Int) -> Bool) -> Int? {
+        var lo = 0, hi = n
+        while lo < hi { let m = (lo + hi) / 2; if test(m) { lo = m + 1 } else { hi = m } }
+        return lo > 0 ? lo - 1 : nil
+    }
+    private func section(of i: Int) -> Int { last(sections.count) { sections[$0].start <= i } ?? 0 }
+    private func end(_ k: Int) -> Int { k + 1 < sections.count ? sections[k + 1].start : entries.count }
+    private func startsSection(_ i: Int) -> Bool { !sections.isEmpty && sections[section(of: i)].start == i }
+
+    private func arrange(force: Bool = false) {
+        let n = perRow, h = unit
+        if !force && measuredFor == (n, h) { return }
+        measuredFor = (n, h)
+        tops = []
+        var y = pad, most = sections.isEmpty ? entries.count : 0
+        for (k, s) in sections.enumerated() {
+            y += headHeight
+            tops.append(y)
+            let count = end(k) - s.start
+            most = max(most, count)
+            y += CGFloat((count + n - 1) / n) * h + 4
+        }
+        if sections.isEmpty { y += CGFloat((entries.count + n - 1) / n) * h }
+        bottom = y + pad
+        packed = most < n
+    }
+    /// The first file whose row ends below `y`, and one past the last file whose row starts above it.
+    private func lower(_ y: CGFloat) -> Int {
+        let n = perRow
+        if sections.isEmpty { return min(entries.count, max(0, Int((y - pad) / unit)) * n) }
+        guard let k = last(tops.count, { tops[$0] - headHeight <= y }) else { return 0 }
+        return min(end(k), sections[k].start + Int(max(0, y - tops[k]) / unit) * n)
+    }
+    private func upper(_ y: CGFloat) -> Int {
+        let n = perRow
+        if sections.isEmpty { return min(entries.count, Int((max(0, y - pad) / unit).rounded(.up)) * n) }
+        guard let k = last(tops.count, { tops[$0] - headHeight <= y }) else { return 0 }
+        return min(end(k), sections[k].start + Int((max(0, y - tops[k]) / unit).rounded(.up)) * n)
+    }
+
     func rect(_ i: Int) -> CGRect {
-        if look != .grid { return CGRect(x: 0, y: pad + CGFloat(i) * rowHeight, width: bounds.width, height: rowHeight) }
+        arrange()
+        let k = sections.isEmpty ? 0 : section(of: i)
+        let top = sections.isEmpty ? pad : tops[k], i = sections.isEmpty ? i : i - sections[k].start
+        if look != .grid { return CGRect(x: 0, y: top + CGFloat(i) * rowHeight, width: bounds.width, height: rowHeight) }
         let n = perRow, stride = ((bounds.width - 2 * pad) / CGFloat(n))
         // With few files the grid stays packed to the left instead of spreading out.
-        let step = entries.count < n ? cellSize.width : stride
-        return CGRect(x: (pad + CGFloat(i % n) * step + (step - cellSize.width) / 2).rounded(), y: pad + CGFloat(i / n) * cellSize.height,
+        let step = packed ? cellSize.width : stride
+        return CGRect(x: (pad + CGFloat(i % n) * step + (step - cellSize.width) / 2).rounded(), y: top + CGFloat(i / n) * cellSize.height,
                       width: cellSize.width, height: cellSize.height)
     }
 
-    private func index(at p: CGPoint) -> Int? {
+    func index(at p: CGPoint) -> Int? {
         guard !entries.isEmpty, p.y >= pad else { return nil }
-        if look != .grid {
-            let i = Int((p.y - pad) / rowHeight)
-            return i < entries.count ? i : nil
+        arrange()
+        var top = pad, from = 0, to = entries.count
+        if !sections.isEmpty {
+            guard let k = last(tops.count, { tops[$0] <= p.y }) else { return nil }
+            top = tops[k]; from = sections[k].start; to = end(k)
         }
-        let row = Int((p.y - pad) / cellSize.height) * perRow
-        return (row..<min(row + perRow, entries.count)).first { row < entries.count && rect($0).insetBy(dx: 2, dy: 1).contains(p) }
+        let row = from + Int((p.y - top) / unit) * perRow
+        guard row < to else { return nil }
+        return look != .grid ? row : (row..<min(row + perRow, to)).first { rect($0).insetBy(dx: 2, dy: 1).contains(p) }
     }
 
-    private var contentHeight: CGFloat {
-        let rows = (entries.count + perRow - 1) / perRow
-        return 2 * pad + CGFloat(rows) * (look == .grid ? cellSize.height : rowHeight)
-    }
+    private var contentHeight: CGFloat { arrange(); return bottom }
 
     func fit() {
         guard let clip = enclosingScrollView?.contentView else { return }
@@ -119,7 +177,16 @@ final class ItemsView: Box, NSDraggingSource, NSTextFieldDelegate {
         let keep = Set(selection.compactMap { $0 < entries.count ? entries[$0].path : nil })
         let leadPath = lead.flatMap { $0 < entries.count ? entries[$0].path : nil }
         entries = new
-        largest = entries.reduce(0) { max($0, sizeOf($1) ?? 0) }
+        addUp()
+        if look == .grid {
+            // Long names get a third line. Short ones keep the grid compact.
+            let fits = Int((iconSide + 34) / 6.6 * 1.7)
+            nameLines = entries.contains { $0.name.utf8.count > fits } ? 3 : 2
+        }
+        let old = sections.map(\.title)
+        sections = grouping.flatMap { Grouping($0) }?.sections(entries) { sizeOf($0) ?? -1 } ?? []
+        arrange(force: true)
+        if old != sections.map(\.title) || change != .live { dropHeads() }
         selection = IndexSet()
         lead = nil; anchor = nil; hover = nil; dropIndex = nil
         if !keep.isEmpty {
@@ -169,9 +236,9 @@ final class ItemsView: Box, NSDraggingSource, NSTextFieldDelegate {
     func tile(force: Bool = false) {
         guard let clip = enclosingScrollView?.contentView else { return }
         let vis = clip.bounds
-        let n = perRow, h = look == .grid ? cellSize.height : rowHeight
-        let first = max(0, Int((vis.minY - pad) / h) - 1) * n
-        let last = min(entries.count, (Int((vis.maxY - pad) / h) + 2) * n)
+        arrange()
+        let first = lower(vis.minY - unit), last = upper(vis.maxY + unit)
+        placeHeads(vis.insetBy(dx: 0, dy: -40), fresh: force)
         let range = first < last ? first..<last : 0..<0
         if range == shown && !force { return }
         shown = range
@@ -197,23 +264,48 @@ final class ItemsView: Box, NSDraggingSource, NSTextFieldDelegate {
 
     private func retire(_ c: ItemView) { c.recycle(); c.isHidden = true; pool.append(c) }
 
-    private func sizeOf(_ e: Entry) -> Int64? { e.isFolder ? host?.itemsMeasured(e) : e.size }
+    private func placeHeads(_ vis: CGRect, fresh: Bool) {
+        if sections.isEmpty { if !heads.isEmpty { dropHeads() }; return }
+        var k = last(tops.count) { tops[$0] - headHeight <= vis.minY } ?? 0
+        var gone = Set(heads.keys)
+        while k < tops.count && tops[k] - headHeight < vis.maxY {
+            gone.remove(k)
+            let old = heads[k], h = old ?? SectionHead()
+            if old == nil { layer?.addSublayer(h); heads[k] = h; if fresh { Motion.fade(h, from: 0, to: 1, 0.2) } }
+            if old == nil || fresh {
+                let f = CGRect(x: 0, y: tops[k] - headHeight, width: bounds.width, height: headHeight)
+                h.set(sections[k].title, count: end(k) - sections[k].start, frame: f, scale: scale)
+            }
+            k += 1
+        }
+        for g in gone { heads.removeValue(forKey: g)?.removeFromSuperlayer() }
+    }
+    private func dropHeads() { heads.values.forEach { $0.removeFromSuperlayer() }; heads = [:] }
+
+    private func sizeOf(_ e: Entry) -> Int64? { e.size < 0 ? host?.itemsMeasured(e) : e.size }
+    private func addUp() {
+        largest = 0; total = 0
+        for e in entries { let b = max(0, sizeOf(e) ?? 0); largest = max(largest, b); total += b }
+    }
 
     private func setUp(_ c: ItemView, _ i: Int) {
         let e = entries[i], r = rect(i)
         if c.frame != r { c.frame = r }
         let bytes = sizeOf(e)
-        let share = Prefs.folderSizes && largest > 0 && look == .list ? CGFloat(Double(bytes ?? 0) / Double(largest)) : 0
-        let shown = share > 0.03 ? share : 0
+        let wanted = largest > 0 && (look == .size || look == .list && (Prefs.folderSizes || grouping?.key == .size))
+        let share = wanted ? CGFloat(Double(max(0, bytes ?? 0)) / Double(largest)) : 0
+        let shown = share > 0.03 || look == .size ? share : 0
         c.configure(e, look: look, iconSide: iconSide, location: showLocation ? Format.short(e.parent) : nil,
-                    measured: e.isFolder ? bytes : nil, share: shown, state: state(i))
+                    measured: e.size < 0 ? bytes : nil, share: shown, part: total > 0 ? Double(max(0, bytes ?? 0)) / Double(total) : 0,
+                    lines: nameLines, dateKey: dateKey, state: state(i))
     }
 
     private func state(_ i: Int) -> RowState {
         let sel = selection.contains(i)
-        let path = cut.isEmpty && openedPath == nil ? "" : entries[i].path
-        return RowState(selected: sel, joinsAbove: sel && selection.contains(i - 1), joinsBelow: sel && selection.contains(i + 1),
-                        active: active, cut: cut.contains(path), hover: hover == i && !sel, dropTarget: dropIndex == i, opened: openedPath == path && !path.isEmpty,
+        let shelf = Shelf.shared.held
+        let path = cut.isEmpty && openedPath == nil && shelf.isEmpty ? "" : entries[i].path
+        return RowState(selected: sel, joinsAbove: sel && selection.contains(i - 1) && !startsSection(i), joinsBelow: sel && selection.contains(i + 1) && !startsSection(i + 1),
+                        active: active, cut: cut.contains(path), shelved: shelf.contains(path), hover: hover == i && !sel, dropTarget: dropIndex == i, opened: openedPath == path && !path.isEmpty,
                         lifted: lifting && sel)
     }
 
@@ -221,18 +313,19 @@ final class ItemsView: Box, NSDraggingSource, NSTextFieldDelegate {
     func reconfigure() { shown = 0..<0; fit(); tile(force: true) }
     func refreshTags() { cells.values.forEach { $0.refreshTags() } }
     func measuredChanged() {
-        largest = entries.reduce(0) { max($0, sizeOf($1) ?? 0) }
+        addUp()
         for i in shown where i < entries.count { if let c = cells[entries[i].path] { setUp(c, i) } }
     }
     override func applyTheme() {
         marquee.backgroundColor = T.accent.withAlphaComponent(0.13).cgColor
         marquee.borderColor = T.accent.withAlphaComponent(0.35).cgColor
         marquee.borderWidth = 0.5
+        if !heads.isEmpty { dropHeads(); tile(force: true) }
     }
     override func viewDidChangeBackingProperties() { super.viewDidChangeBackingProperties(); cells.values.forEach { $0.applyTheme() } }
 
     /// Drops every view, for panes that are not on screen.
-    func unload() { cells.values.forEach { $0.removeFromSuperview() }; pool.forEach { $0.removeFromSuperview() }; cells = [:]; pool = []; shown = 0..<0; entries = []; selection = [] }
+    func unload() { cells.values.forEach { $0.removeFromSuperview() }; pool.forEach { $0.removeFromSuperview() }; cells = [:]; pool = []; shown = 0..<0; entries = []; selection = []; sections = []; dropHeads(); arrange(force: true) }
 
     // MARK: Selection
 
@@ -256,7 +349,10 @@ final class ItemsView: Box, NSDraggingSource, NSTextFieldDelegate {
 
     func reveal(_ i: Int) {
         guard i < entries.count else { return }
-        scrollToVisible(rect(i).insetBy(dx: 0, dy: -pad))
+        var r = rect(i).insetBy(dx: 0, dy: -pad)
+        // The first row brings its divider into view too.
+        if !sections.isEmpty && i - sections[section(of: i)].start < perRow { r.origin.y -= headHeight; r.size.height += headHeight }
+        scrollToVisible(r)
         tile()
     }
 
@@ -274,7 +370,22 @@ final class ItemsView: Box, NSDraggingSource, NSTextFieldDelegate {
             // Moving down from the second-to-last grid row lands on the last file.
             if d > 0 && from / perRow < (entries.count - 1) / perRow { to = entries.count - 1 } else if look == .grid && abs(d) == perRow { return }
         }
-        to = max(0, min(entries.count - 1, to))
+        go(max(0, min(entries.count - 1, to)), extend)
+    }
+    /// Up and down in the grid. With dividers a row can be short, so the next row is found section by section.
+    private func step(_ d: Int, extend: Bool) {
+        guard look == .grid, !sections.isEmpty, let from = lead, from < entries.count else { move(d * perRow, extend: extend); return }
+        let n = perRow, k = section(of: from), at = from - sections[k].start, column = at % n
+        if d > 0 {
+            if at / n < (end(k) - sections[k].start - 1) / n { go(min(from + n, end(k) - 1), extend) }
+            else if k + 1 < sections.count { go(min(end(k) + column, end(k + 1) - 1), extend) }
+        } else if at >= n { go(from - n, extend) }
+        else if k > 0 {
+            let first = sections[k - 1].start, count = sections[k].start - first
+            go(first + min((count - 1) / n * n + column, count - 1), extend)
+        }
+    }
+    private func go(_ to: Int, _ extend: Bool) {
         if extend, let a = anchor { select(IndexSet(min(a, to)...max(a, to)), lead: to) } else { anchor = to; select(IndexSet(integer: to), lead: to) }
     }
 
@@ -287,10 +398,10 @@ final class ItemsView: Box, NSDraggingSource, NSTextFieldDelegate {
         if host?.itemsKey(self, e) == true { return }
         let mods = e.modifierFlags.intersection([.command, .shift, .option, .control])
         let shift = mods.contains(.shift), plain = mods.subtracting(.shift).isEmpty
-        let page = max(1, Int(visibleRect.height / (look == .grid ? cellSize.height : rowHeight)) - 1) * perRow
+        let page = max(1, Int(visibleRect.height / unit) - 1) * perRow
         switch (e.keyCode, plain) {
-        case (125, true): move(perRow, extend: shift)
-        case (126, true): move(-perRow, extend: shift)
+        case (125, true): step(1, extend: shift)
+        case (126, true): step(-1, extend: shift)
         case (124, true) where look == .grid: move(1, extend: shift)
         case (123, true) where look == .grid: move(-1, extend: shift)
         case (121, _): move(page, extend: shift)
@@ -325,7 +436,14 @@ final class ItemsView: Box, NSDraggingSource, NSTextFieldDelegate {
     }
     override func mouseMoved(with e: NSEvent) { setHover(index(at: convert(e.locationInWindow, from: nil))) }
     override func mouseExited(with e: NSEvent) { setHover(nil) }
-    private func setHover(_ i: Int?) { if i != hover { hover = i; repaint() } }
+    private func setHover(_ i: Int?) {
+        guard i != hover else { return }
+        hover = i
+        repaint()
+        // A name that had to be shortened shows in full while the pointer rests on it.
+        let e = i.flatMap { $0 < entries.count ? entries[$0] : nil }
+        toolTip = e.flatMap { cells[$0.path]?.clipped == true ? $0.name : nil }
+    }
     override var mouseDownCanMoveWindow: Bool { false }
 
     override func mouseDown(with e: NSEvent) {
@@ -383,8 +501,7 @@ final class ItemsView: Box, NSDraggingSource, NSTextFieldDelegate {
             marquee.isHidden = false
             marquee.frame = box.intersection(bounds)
             var hit = IndexSet()
-            let h = look == .grid ? cellSize.height : rowHeight
-            let a = max(0, Int((box.minY - pad) / h)) * perRow, b = min(entries.count, (Int(max(0, box.maxY - pad) / h) + 1) * perRow)
+            let a = lower(box.minY), b = upper(box.maxY)
             if a < b { for i in a..<b where look != .grid || rect(i).insetBy(dx: 10, dy: 8).intersects(box) { hit.insert(i) } }
             select(base.symmetricDifference(hit), lead: hit.first ?? lead, scroll: false)
             tile()
@@ -588,6 +705,24 @@ final class CenteredCell: NSTextFieldCell {
     override func drawingRect(forBounds r: NSRect) -> NSRect { super.drawingRect(forBounds: inset(r)) }
     override func edit(withFrame r: NSRect, in v: NSView, editor: NSText, delegate: Any?, event: NSEvent?) { super.edit(withFrame: inset(r), in: v, editor: editor, delegate: delegate, event: event) }
     override func select(withFrame r: NSRect, in v: NSView, editor: NSText, delegate: Any?, start: Int, length: Int) { super.select(withFrame: inset(r), in: v, editor: editor, delegate: delegate, start: start, length: length) }
+}
+
+/// "Today", how many, and a soft line across to the edge.
+final class SectionHead: Quiet {
+    private let title = TextLayer(), count = TextLayer(), line = Quiet()
+    override init() { super.init(); for l in [title, count, line] { addSublayer(l) } }
+    override init(layer: Any) { super.init(layer: layer) }
+    required init?(coder: NSCoder) { fatalError() }
+    func set(_ text: String, count n: Int, frame f: CGRect, scale: CGFloat) {
+        frame = f
+        title.set(text, Txt.heading, T.second, width: max(40, f.width - 90), scale: scale, truncate: .end)
+        title.place(16, f.height - title.bounds.height - 5)
+        count.set(n.formatted(), Txt.small, T.third, width: 60, scale: scale, shared: true)
+        count.place(title.frame.maxX + 6, title.frame.midY - count.bounds.height / 2)
+        let x = count.frame.maxX + 10
+        line.frame = CGRect(x: x, y: title.frame.midY.rounded(), width: max(0, f.width - 18 - x), height: 1)
+        line.backgroundColor = T.press
+    }
 }
 
 /// Shared drag rules for rows, tabs, the sidebar and the path bar.

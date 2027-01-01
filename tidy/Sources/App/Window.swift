@@ -109,7 +109,13 @@ final class RootView: Box {
     }
 
     func animateLayout() {
-        Motion.views(0.3) { self.needsLayout = true; self.layoutSubtreeIfNeeded() }
+        // While the animation runs, scroll views still report their old width. Once it ends the files are
+        // laid out again at the final width, so they always fill the space a closed side panel leaves.
+        Motion.views(0.3, { self.needsLayout = true; self.layoutSubtreeIfNeeded() }, done: { [weak self] in
+            guard let self else { return }
+            self.panes.forEach { $0.needsLayout = true }
+            self.layoutSubtreeIfNeeded()
+        })
     }
 
     override func layout() {
@@ -244,7 +250,7 @@ final class BrowserWindow: NSWindowController, NSWindowDelegate, NSMenuItemValid
     }
     func newTab(at path: String, background: Bool) {
         var s = PaneState(path: path)
-        s.look = root.active.state.look == .map ? .list : root.active.state.look
+        s.look = root.active.state.look == .size ? .list : root.active.state.look
         s.order = root.active.state.order
         store()
         tabs.insert(TabState(panes: [s]), at: current + 1)

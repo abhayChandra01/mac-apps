@@ -1,22 +1,44 @@
 import Foundation
 
 enum SortKey: String, Codable, CaseIterable {
-    case name, modified, created, size, kind
+    case name, size, added, modified, created, kind
     var title: String {
         switch self {
         case .name: return "Name"
+        case .added: return "Date Added"
         case .modified: return "Modified"
         case .created: return "Created"
         case .size: return "Size"
         case .kind: return "Kind"
         }
     }
+    var isDate: Bool { self == .added || self == .modified || self == .created }
+    /// What the two directions mean for this key, ascending first.
+    var directions: [String] {
+        switch self {
+        case .name, .kind: return ["A to Z", "Z to A"]
+        case .size: return ["Smallest first", "Largest first"]
+        case .added, .modified, .created: return ["Oldest first", "Newest first"]
+        }
+    }
+    /// Dates and sizes are most useful from the top down.
+    var startsAscending: Bool { self == .name || self == .kind }
 }
 
 struct SortOrder: Codable, Equatable {
     var key: SortKey = .name
     var ascending = true
     var foldersFirst = true
+    /// Dividers such as "Today" between files.
+    var grouped = true
+}
+extension SortOrder {
+    /// Windows saved by an older version have no `grouped` value.
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        self.init(key: try c.decode(SortKey.self, forKey: .key), ascending: try c.decode(Bool.self, forKey: .ascending),
+                  foldersFirst: try c.decode(Bool.self, forKey: .foldersFirst), grouped: try c.decodeIfPresent(Bool.self, forKey: .grouped) ?? true)
+    }
 }
 
 enum Sorter {
@@ -51,7 +73,7 @@ enum Sorter {
 
     /// Sorts through plain arrays of bytes and numbers, so comparing two files touches no strings,
     /// and splits big folders across processor cores.
-    static func sort(_ entries: [Entry], by order: SortOrder, folderSizes: [String: Int64] = [:]) -> [Entry] {
+    static func sort(_ entries: [Entry], by order: SortOrder, folderSizes: [String: Int64] = [:], now: Date = Date()) -> [Entry] {
         let n = entries.count
         if n < 2 { return entries }
         // Every name back to back in one buffer. Accented names sort next to their plain letters.
@@ -71,13 +93,14 @@ enum Sorter {
         let number: [Int64]
         switch order.key {
         case .name: number = []
-        case .modified: number = entries.map(\.modified)
-        case .created: number = entries.map(\.created)
+        case .modified, .created, .added: number = entries.map { $0.time(order.key) }
         case .size: number = entries.map { $0.size >= 0 ? $0.size : (folderSizes[$0.path] ?? -1) }
         case .kind: number = entries.map { Int64($0.kind.rawValue) }
         }
         let exts: [String] = order.key == .kind ? entries.map(\.ext) : []
         let up = order.ascending, key = order.key
+        let groups = Grouping(order, now: now), split = groups != nil
+        let group: [Int32] = groups.map { g in (0..<n).map { g.rank(entries[$0], size: number[$0]) } } ?? []
 
         var index = [Int32](unsafeUninitializedCapacity: n) { b, count in
             for i in 0..<n { b[i] = Int32(i) }
@@ -92,10 +115,11 @@ enum Sorter {
                 }
                 let less: (Int32, Int32) -> Bool = { x, y in
                     let i = Int(x), j = Int(y)
+                    if split && group[i] != group[j] { return (group[i] < group[j]) == up }
                     if first && folder[i] != folder[j] { return folder[i] }
                     switch key {
                     case .name: return up ? byName(i, j) : byName(j, i)
-                    case .modified, .created, .size:
+                    case .modified, .created, .added, .size:
                         if number[i] != number[j] { return (number[i] < number[j]) == up }
                     case .kind:
                         if number[i] != number[j] { return (number[i] < number[j]) == up }
