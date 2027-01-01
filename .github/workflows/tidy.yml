@@ -66,24 +66,3 @@ jobs:
           ls /tmp/out/* || exit 0
           gh release delete tidy-ci -y --cleanup-tag || true
           gh release create tidy-ci /tmp/out/* --prerelease --title "Tidy test output" --notes "Screenshots and logs from the latest run. Replaced every time." --target "$GITHUB_SHA"
-  old-version:
-    runs-on: xcode-27
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-        with: { ref: a21bf479416eca6f0fed0daddb4ead1721997fee, fetch-depth: 1 }
-      - run: |
-          cat > /tmp/old.py <<'PY'
-          p="tidy/Tools/Driver.swift"; s=open(p).read()
-          s=s.replace("    static func row(_ n: String)", '    /// The file area is as wide as its pane, a full grid row reaches the right edge, and every visible file sits where it should.\n    static func fills() -> String? {\n        let v = pane.items\n        if abs(v.frame.width - pane.bounds.width) > 20 { return "files \\(v.frame.width) wide in a pane \\(pane.bounds.width) wide" }\n        let firstRow = v.entries.indices.filter { v.rect($0).minY == v.rect(0).minY }\n        let free = v.frame.width - v.rect(firstRow.last!).maxX\n        if firstRow.count < v.entries.count && free > v.rect(0).width { return "\\(free) free beside the first row" }\n        for (i, e) in v.entries.enumerated() {\n            guard let c = v.cell(for: e) else { continue }\n            if c.frame != v.rect(i) { return "\\(e.name) is at \\(c.frame), not \\(v.rect(i))" }\n            if let l = c.layer, abs(l.frame.minX - c.frame.minX) > 1 { return "\\(e.name) is drawn at \\(l.frame), not \\(c.frame)" }\n            if let l = c.layer?.presentation(), abs(l.frame.minX - c.frame.minX) > 1 { return "\\(e.name) still shows at \\(l.frame), not \\(c.frame)" }\n        }\n        return nil\n    }\n    /// Side panels opening and closing over a folder with many files, in a small and a large window, slowly and quickly.\n    static func panels() async {\n        let many = NSHomeDirectory() + "/Many"\n        try? FileManager.default.createDirectory(atPath: many, withIntermediateDirectories: true)\n        for n in 1...60 { try? FileManager.default.createDirectory(atPath: many + "/Folder \\(n)", withIntermediateDirectories: true) }\n        let full = w.window!.frame, back = pane.folder, look = pane.state.look\n        pane.navigate(many); pane.setLook(.grid)\n        for wide in [CGFloat(720), 1100] {\n            w.window!.setFrame(CGRect(x: full.minX, y: full.minY, width: wide, height: full.height), display: true); await wait(0.5)\n            for (gap, down) in [(0.9, CGFloat(0)), (0.9, 300), (0.12, 0), (0.05, 300)] {\n                pane.items.scroll(NSPoint(x: 0, y: down)); await wait(0.1)\n                pick("Folder 2")\n                for panel in ["right", "left"] {\n                    for _ in 1...2 {\n                        if panel == "right" { w.toggleInspector(nil) } else { w.toggleSidebar(nil) }\n                        await wait(gap)\n                    }\n                    await wait(0.9)\n                    let bad = fills()\n                    check(bad == nil, "files fill the space after the \\(panel) sidebar, window \\(Int(wide)), pause \\(gap), scrolled \\(Int(down)) \\(bad ?? "")")\n                }\n                // The button itself, as a person clicks it.\n                if gap == 0.9 {\n                    let b = w.root.subviews.compactMap { $0 as? SoftButton }.first { $0.toolTip == "Details" }!\n                    for _ in 1...2 { await mouse([screen(b, b.bounds.midX, b.bounds.midY)], drag: false); await wait(0.9) }\n                    let bad = fills()\n                    check(bad == nil, "the same with real clicks \\(bad ?? "")")\n                }\n            }\n        }\n        w.window!.setFrame(full, display: true)\n        pane.navigate(back); pane.setLook(look); await wait(0.6)\n    }\n\n'+"    static func row(_ n: String)",1)
-          m='        await shot("05-inspector", delay: 1.8)\n'
-          assert m in s
-          s=s.replace(m,m+"        w.toggleInspector(nil); await wait(0.6); await panels(); await full(\"old\"); exit(0)\n",1)
-          open(p,"w").write(s)
-          PY
-          python3 /tmp/old.py
-          export HOME_DEMO=/Users/Shared/abhay; mkdir -p $HOME_DEMO /tmp/out tidy/build; cd tidy
-          swiftc -swift-version 5 -suppress-warnings Tools/demo.swift -o build/demo && ./build/demo $HOME_DEMO
-          ./build.sh driver 2>&1 | grep error: || true
-          clang -fobjc-arc Tools/vdisplay.m -framework AppKit -o /tmp/vdisplay && (/tmp/vdisplay & sleep 2)
-          CFFIXED_USER_HOME=$HOME_DEMO TIDY_OUT=/tmp/out ./build/Tidy-driver 2>&1 | tail -40 || true
