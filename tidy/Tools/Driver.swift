@@ -216,7 +216,7 @@ import AppKit
         await shot("07-shelf", delay: 1)
         w.root.closeSplit(); await wait(0.4)
         pane.navigate(docs); pane.setLook(.list); await wait(0.5)
-        let shelf = w.root.shelf, before = pane.frame
+        let shelf = w.root.shelf, room = pane.frame
         check(shelf.isHidden && w.root.shelfState == .hidden, "the shelf is hidden even while it holds files")
         w.toggleShelf(nil)
         for n in 1...3 { await shot("07b-shelf-opening-\(n)", delay: 0.01) }
@@ -226,7 +226,7 @@ import AppKit
         check(fills() == nil, "the grid fits beside the shelf \(fills() ?? "")")
         w.toggleInspector(nil); await wait(0.6); check(pane.frame.maxX < shelf.frame.minX, "the shelf and the details panel share the right side"); w.toggleInspector(nil); await wait(0.6)
         w.toggleShelf(nil); await wait(0.9)
-        check(shelf.isHidden && pane.frame == before && fills() == nil, "closing the shelf gives the space back \(fills() ?? "")")
+        check(shelf.isHidden && pane.frame == room && fills() == nil, "closing the shelf gives the space back \(fills() ?? "")")
         pane.setLook(.list)
         Shelf.shared.clear(); await wait(0.4)
         pane.navigate(home); pane.setLook(.size)
