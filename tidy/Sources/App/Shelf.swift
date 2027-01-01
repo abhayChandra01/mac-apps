@@ -101,7 +101,7 @@ final class ShelfView: Card, NSDraggingSource {
         hide.action = { [weak self] in self?.root?.hideShelf() }
         all.action = { [weak self] in
             guard let self else { return }
-            self.window?.makeFirstResponder(self)
+            self.takeFocus()
             self.select(self.allSelected ? [] : Set(self.rows.map(\.path)))
         }
         clear.action = { Shelf.shared.clear() }
@@ -212,13 +212,16 @@ final class ShelfView: Card, NSDraggingSource {
     override func scrollWheel(with e: NSEvent) { scroll.scrollWheel(with: e) }
     override var acceptsFirstResponder: Bool { true }
 
+    /// Only one place at a time has a selection, so it is always clear what a command will act on.
+    private func takeFocus() { window?.makeFirstResponder(self); root?.panes.forEach { $0.items.deselect() } }
+
     private func row(at e: NSEvent) -> ShelfRow? {
         guard scroll.frame.contains(convert(e.locationInWindow, from: nil)) else { return nil }
         let p = content.convert(e.locationInWindow, from: nil)
         return rows.first { $0.frame.contains(p) }
     }
     override func mouseDown(with e: NSEvent) {
-        window?.makeFirstResponder(self)
+        takeFocus()
         guard let r = row(at: e) else { select([]); return }
         let cmd = e.modifierFlags.contains(.command), was = selection.contains(r.path)
         if e.clickCount == 2 { root?.active.navigate(Paths.parent(r.path), select: [Paths.name(r.path)]); return }
@@ -314,7 +317,7 @@ final class ShelfTab: Box {
         shadow = NSShadow()
         layer?.shadowOffset = CGSize(width: 0, height: 2)
         layer?.shadowRadius = 8
-        isHidden = true
+        applyTheme()
     }
     required init?(coder: NSCoder) { fatalError() }
     override func hitTest(_ p: NSPoint) -> NSView? { nil }

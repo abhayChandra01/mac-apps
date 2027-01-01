@@ -148,6 +148,14 @@ import AppKit
         pane.navigate(back); pane.setLook(look); await wait(0.6)
     }
 
+    /// Follows a view on screen for half a second and checks that it really moves in small steps.
+    static func glide(_ what: String, _ v: NSView, _ start: () -> Void) async {
+        var seen: [CGFloat] = []
+        start()
+        for _ in 1...45 { await wait(0.01); if let x = v.layer?.presentation()?.frame.minX, x != seen.last { seen.append(x) } }
+        let step = zip(seen, seen.dropFirst()).map { abs($1 - $0) }.max() ?? 0
+        check(seen.count > 8 && step < 120, "\(what) is animated: \(seen.count) positions, largest step \(Int(step)) points")
+    }
     static func row(_ n: String) -> CGPoint {
         guard let i = pane.items.entries.firstIndex(where: { $0.name == n }) else {
             check(false, "\(n) should be listed in \(pane.folder), which shows \(pane.items.folder): \(pane.items.entries.map(\.name))")
@@ -218,8 +226,9 @@ import AppKit
         pane.navigate(docs); pane.setLook(.list); await wait(0.5)
         let shelf = w.root.shelf, room = pane.frame
         check(shelf.isHidden && w.root.shelfState == .hidden, "the shelf is hidden even while it holds files")
+        await glide("opening the shelf", shelf) { w.toggleShelf(nil) }
+        await glide("closing the shelf", shelf) { w.toggleShelf(nil) }; await wait(0.4)
         w.toggleShelf(nil)
-        for n in 1...3 { await shot("07b-shelf-opening-\(n)", delay: 0.01) }
         await shot("07c-shelf-open", delay: 0.9)
         check(!shelf.isHidden && abs(shelf.frame.maxX - (w.root.bounds.width - Metric.gap)) < 1 && shelf.frame.height == pane.frame.height && pane.frame.maxX < shelf.frame.minX, "the shelf is a full right sidebar and the files make room")
         pane.setLook(.grid); await shot("07d-shelved-grid", delay: 1)
@@ -385,6 +394,9 @@ import AppKit
         await mouse(a, CGPoint(x: a.x + 60, y: a.y + 30)) { check(s0.isHidden, "a drag inside the folder leaves the shelf hidden"); await full("31a-drag-hint") }
         await wait(0.8); await back(docs)
         check(s0.isHidden && Shelf.shared.paths.isEmpty && Paths.exists(docs + "/Notes.md"), "and nothing moves")
+        // The slide during a drag, without a mouse so it can be followed closely.
+        await glide("the shelf sliding in during a drag", s0) { r0.slideIn(.over) }
+        r0.hideShelf(); await wait(0.6)
         // Out to the corner and back again: it comes and goes.
         await mouse(row("Notes.md"), corner()) {
             check(!s0.isHidden && r0.shelfState == .over, "dragging a file to the bottom right corner brings the shelf in")
@@ -415,7 +427,7 @@ import AppKit
         check(s0.selection == [docs + "/Logo.svg"], "a click selects one file on the shelf")
         check(NSApp.target(forAction: #selector(PaneView.moveToTrash(_:))) == nil, "Move to Trash cannot reach the folder while the shelf has the focus")
         NSApp.sendAction(#selector(NSResponder.selectAll(_:)), to: nil, from: nil); await wait(0.2)
-        check(s0.selection.count == 4 && pane.items.selection.count == 1, "Select All selects everything on the shelf")
+        check(s0.selection.count == 4 && pane.items.selection.isEmpty, "Select All selects everything on the shelf and nothing in the folder")
         await shot("31c-shelf-all", delay: 0.2)
         await mouse(onShelf("Notes.md"), row("Travel")) { await full("31d-dragging-all") }
         await wait(1.3)
