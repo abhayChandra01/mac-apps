@@ -8,10 +8,14 @@ import AppKit
     private let queue = DispatchQueue(label: "tidy.ops", qos: .userInitiated)
     private(set) var busy = 0
     private var jobs: [FileJob] = []
+    private var conversions: [HelperRun] = []
+    /// Conversions have their own line, so a slow one never holds up a copy.
+    private let converting = DispatchQueue(label: "tidy.convert", qos: .userInitiated)
 
     /// Before quitting: stops copies and gives them a moment to remove their unfinished files.
     func stopAll() {
         jobs.forEach { $0.cancel() }
+        conversions.forEach { $0.cancel() }
         let idle = DispatchSemaphore(value: 0)
         queue.async { idle.signal() }
         _ = idle.wait(timeout: .now() + 3)
@@ -59,7 +63,7 @@ import AppKit
         }
     }
     private static func past(_ t: String) -> String {
-        ["Rename": "Renamed", "Compress": "Archive created", "Extract": "Extracted", "Paste": "Pasted", "Convert": "Picture saved", "Combine": "PDF saved"][t] ?? t
+        ["Rename": "Renamed", "Compress": "Archive created", "Extract": "Extracted", "Paste": "Pasted"][t] ?? t
     }
 
     func transfer(_ mode: FileJob.Mode, _ paths: [String], to dir: String, done: @escaping ([String]) -> Void) {
@@ -98,6 +102,54 @@ import AppKit
                 if !job.errors.isEmpty { self.fail(job.errors) }
                 else if job.isCancelled { self.toast("Stopped", symbol: "xmark", undo: job.undoRecord != nil) }
                 else if !job.results.isEmpty { self.toast("\(mode == .copy ? "Copied" : "Moved") \(count) to \(place)", undo: job.undoRecord != nil) }
+            }
+        }
+    }
+
+    /// Converts in the helper. With `replacing`, the result takes the place of that file, which goes to the Trash.
+    func convert(_ job: ConvertJob, title: String = "Convert", replacing: String? = nil, done: @escaping ([String]) -> Void) {
+        guard !job.files.isEmpty else { return }
+        let run = HelperRun(job), total = job.combine || job.pages != nil ? 1 : job.files.count, host = root
+        let what = job.files.count == 1 ? Paths.name(job.files[0]) : Format.count(job.files.count, "file")
+        var pill: ProgressPill?, finished = false, count = 0
+        busy += 1
+        conversions.append(run)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            guard !finished else { return }
+            pill = host?.toasts.progress("\(title == "Convert" ? "Converting" : "Saving") \(what)") { run.cancel() }
+            pill?.count(count, of: total)
+        }
+        converting.async {
+            var made: [String] = [], errors: [String] = [], steps: [Step] = []
+            run.run { r in
+                if let p = r.path { made.append(p); steps.append(.created(p)) }
+                if let e = r.error { errors.append(e) }
+                DispatchQueue.main.async { count += 1; pill?.count(count, of: total) }
+            }
+            if let old = replacing, let new = made.first {
+                steps = []
+                do {
+                    try FileJob.trash(old, into: &steps)
+                    try FileJob.rename(new, old)
+                    steps.append(.created(old))
+                    made = [old]
+                } catch {
+                    errors.append(error.localizedDescription)
+                    if !steps.isEmpty { _ = FileActions.undo(UndoRecord(title: title, steps: steps)) }
+                    unlink(new)
+                    steps = []; made = []
+                }
+            }
+            DispatchQueue.main.async {
+                finished = true
+                self.busy -= 1
+                self.conversions.removeAll { $0 === run }
+                pill?.finish()
+                self.push(steps.isEmpty ? nil : UndoRecord(title: title, steps: steps))
+                done(made)
+                if !errors.isEmpty { self.fail(errors) }
+                else if run.isCancelled { self.toast("Stopped", symbol: "xmark", undo: !steps.isEmpty) }
+                else if !made.isEmpty { self.toast(made.count == 1 ? "Saved \(Paths.name(made[0]))" : "Converted \(Format.count(made.count, "file"))", undo: true) }
             }
         }
     }
@@ -252,6 +304,20 @@ final class ProgressPill: Pill {
         part = p.total > 0 ? CGFloat(min(1, Double(p.done) / Double(p.total))) : 0
         detail.text = p.total > 0 ? "\(Format.bytes(p.done)) of \(Format.bytes(p.total))  ·  \(p.item)" : p.item
         needsLayout = true
+    }
+    /// Counts finished files. A single file has nothing to count, so its bar glides until it is done.
+    func count(_ n: Int, of total: Int) {
+        guard total <= 1 else { part = CGFloat(n) / CGFloat(total); detail.text = "\(n) of \(total)"; needsLayout = true; return }
+        part = 0.28
+        detail.text = ""
+        layoutSubtreeIfNeeded()
+        guard !Motion.reduced, bar.animation(forKey: "glide") == nil else { return }
+        let a = CABasicAnimation(keyPath: "position.x")
+        a.isAdditive = true
+        a.fromValue = 0; a.toValue = (bounds.width - 52) * 0.72
+        a.duration = 0.9; a.autoreverses = true; a.repeatCount = .infinity
+        a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        bar.add(a, forKey: "glide")
     }
     func finish() { close?() }
     override func layout() {

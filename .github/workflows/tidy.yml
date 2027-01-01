@@ -1,7 +1,7 @@
 name: tidy
 on:
   push:
-    branches: ['claude/project-thread-5228xj', 'claude/project-thread-ditybu']
+    branches: ['claude/project-thread-5228xj', 'claude/project-thread-ditybu', 'claude/project-thread-0dgvzt']
     paths: ['tidy/**', '.github/workflows/tidy.yml']
 permissions:
   contents: write
@@ -58,11 +58,12 @@ jobs:
           pkill vdisplay || true; sleep 1; open -n build/Tidy.app; sleep 5
           P=$(pgrep -f 'Tidy.app/Contents/MacOS/Tidy' | head -1); echo "release app pid ${P:-not running}"
           screencapture -x /tmp/out/99-release.png || true
-          footprint $P | grep phys_footprint; kill $P
+          footprint $P | grep phys_footprint; kill $P; du -sh build/Tidy.app; ls -l build/Tidy.app/Contents/MacOS
       - name: Publish
         if: always()
         run: |
           find /tmp/out -type f -empty -delete
           ls /tmp/out/* || exit 0
-          gh release delete tidy-ci -y --cleanup-tag || true
-          gh release create tidy-ci /tmp/out/* --prerelease --title "Tidy test output" --notes "Screenshots and logs from the latest run. Replaced every time." --target "$GITHUB_SHA"
+          TAG=tidy-ci; [ "$GITHUB_REF_NAME" = claude/project-thread-0dgvzt ] && TAG=tidy-ci-convert
+          gh release delete $TAG -y --cleanup-tag || true
+          gh release create $TAG /tmp/out/* --prerelease --title "Tidy test output" --notes "Screenshots and logs from the latest run. Replaced every time." --target "$GITHUB_SHA"

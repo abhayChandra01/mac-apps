@@ -8,12 +8,13 @@
 <key>CFBundleExecutable</key><string>Tidy</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.4</string>
-<key>CFBundleVersion</key><string>5</string>
+<key>CFBundleShortVersionString</key><string>0.5</string>
+<key>CFBundleVersion</key><string>6</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSPrincipalClass</key><string>NSApplication</string>
+<key>NSAppleEventsUsageDescription</key><string>Tidy uses Pages, Numbers and Keynote to convert Word, Excel and PowerPoint files.</string>
 <key>NSDesktopFolderUsageDescription</key><string>Tidy shows and organizes the files on your Desktop.</string>
 <key>NSDocumentsFolderUsageDescription</key><string>Tidy shows and organizes the files in Documents.</string>
 <key>NSDownloadsFolderUsageDescription</key><string>Tidy shows and organizes the files in Downloads.</string>
