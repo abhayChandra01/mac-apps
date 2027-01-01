@@ -32,6 +32,8 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
     private var all: [Entry] = []
     private var watcher: Watcher?
     private var token = 0
+    /// Names to select once the list arrives. Kept here because a change on disk can start a newer load in between.
+    private var wanted: (path: String, names: Set<String>)?
     private var searching = false
     private var searcher: Searcher?
     private var everywhere = false
@@ -250,6 +252,7 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
     private func load(change: ItemsView.Change, select: [String] = [], scrollTo: Double? = nil) {
         token += 1
         let t = token, path = state.path, hidden = Prefs.hidden, order = self.order, known = Sizes.shared.known
+        if !select.isEmpty { wanted = (path, Set(select)) } else if wanted?.path != path { wanted = nil }
         let isNew = items.folder != path
         if isNew || watcher == nil {
             watcher = Watcher(path) { [weak self] in MainActor.assumeIsolated { self?.diskChanged() } }
@@ -268,9 +271,11 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
                 self.failure = problem
                 self.all = list
                 if isNew { self.items.deselect(); self.scroll.contentView.scroll(to: .zero) }
+                let names = self.wanted?.names
+                self.wanted = nil
                 if self.searching { return }
                 self.present(change)
-                if !select.isEmpty { self.items.select(names: Set(select), reveal: scrollTo == nil) }
+                if let names { self.items.select(names: names, reveal: scrollTo == nil) }
                 if let y = scrollTo, y > 0 { self.items.scroll(NSPoint(x: 0, y: y)); self.items.tile() }
                 self.measureFolders()
                 Memory.tidy()

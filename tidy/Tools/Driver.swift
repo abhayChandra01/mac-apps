@@ -154,9 +154,11 @@ import AppKit
         let t = DispatchTime.now().uptimeNanoseconds
         start()
         for _ in 1...45 { await wait(0.01); if let x = v.layer?.presentation()?.frame.minX, x != seen.last { seen.append(x); at.append(Int(ms(t))) } }
-        let step = zip(seen, seen.dropFirst()).map { abs($1 - $0) }.max() ?? 0
+        // Per frame of 1/60 s, because a slow test Mac sometimes looks only every third frame. A jump of the whole
+        // width (284 points) still fails when it is seen up to three frames late.
+        let step = zip(zip(seen, seen.dropFirst()), zip(at, at.dropFirst())).map { abs($0.1 - $0.0) / max(1, CGFloat($1.1 - $1.0) / 16.7) }.max() ?? 0
         print("Reduce Motion on this Mac: \(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion), positions \(seen.map { Int($0) }) at ms \(at)")
-        check(seen.count > 8 && step < 120, "\(what) is animated: \(seen.count) positions, largest step \(Int(step)) points")
+        check(seen.count > 8 && step < 80, "\(what) is animated: \(seen.count) positions, largest step \(Int(step)) points a frame")
     }
     static func row(_ n: String) -> CGPoint {
         guard let i = pane.items.entries.firstIndex(where: { $0.name == n }) else {
@@ -447,7 +449,14 @@ import AppKit
         await shot("14-newfolder", delay: 0.1)
         (w.window!.firstResponder as? NSTextView)?.insertText("Zebra", replacementRange: NSRange(location: 0, length: 10))
         key(36, "\r"); await wait(0.9)
-        check(Paths.isDirectory(docs + "/Zebra") && pane.current.first?.name == "Zebra", "typed name is applied and stays selected")
+        check(Paths.isDirectory(docs + "/Zebra") && pane.current.first?.name == "Zebra", "typed name is applied and stays selected \(pane.current.map(\.name))")
+        // A change on disk right after must not lose the selection.
+        pick("Notes.md"); pane.duplicate(nil)
+        for n in 0..<12 { await wait(0.05); try? Data().write(to: URL(fileURLWithPath: docs + "/.touch\(n)")) }
+        await wait(0.9)
+        check(pane.current.map(\.name) == ["Notes copy.md"], "the copy is selected even while the folder keeps changing \(pane.current.map(\.name))")
+        for n in 0..<12 { try? FileManager.default.removeItem(atPath: docs + "/.touch\(n)") }
+        Ops.shared.undo(); await wait(0.9)
         pick("Notes.md"); pane.cut(nil)
         check(pane.items.cut.count == 1, "cut marks the file")
         pane.navigate(docs + "/Zebra"); await wait(0.5); pane.paste(nil); await wait(0.9)
