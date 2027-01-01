@@ -65,5 +65,10 @@ jobs:
           find /tmp/out -type f -empty -delete
           ls /tmp/out/* || exit 0
           TAG=tidy-ci; [ "$GITHUB_REF_NAME" = claude/project-thread-0dgvzt ] && TAG=tidy-ci-convert
-          gh release delete $TAG -y --cleanup-tag || true
-          gh release create $TAG /tmp/out/* --prerelease --title "Tidy test output" --notes "Screenshots and logs from the latest run. Replaced every time." --target "$GITHUB_SHA"
+          # GitHub sometimes answers with a server error, which should not fail a run whose checks passed.
+          for n in 1 2 3; do
+            gh release delete $TAG -y --cleanup-tag || true
+            gh release create $TAG /tmp/out/* --prerelease --title "Tidy test output" --notes "Screenshots and logs from the latest run. Replaced every time." --target "$GITHUB_SHA" && exit 0
+            sleep $((n * 20))
+          done
+          exit 1
