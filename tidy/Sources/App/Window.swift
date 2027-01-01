@@ -265,7 +265,7 @@ final class RootView: Box {
     override func supplementalTarget(forAction a: Selector, sender: Any?) -> Any? {
         // While the shelf has the focus, Move to Trash and the like must not reach files selected in the folder beside it.
         if window?.firstResponder === shelf && PaneView.onFiles.contains(a) { return nil }
-        active.responds(to: a) ? active : super.supplementalTarget(forAction: a, sender: sender)
+        return active.responds(to: a) ? active : super.supplementalTarget(forAction: a, sender: sender)
     }
     override var mouseDownCanMoveWindow: Bool { true }
     override func mouseUp(with e: NSEvent) { if e.clickCount == 2 && convert(e.locationInWindow, from: nil).y < Metric.topBar { window?.performZoom(nil) } }
