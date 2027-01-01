@@ -270,7 +270,12 @@ enum TextCache {
 
 /// Core Animation springs. They run in the window server, so they stay smooth while the app works.
 @MainActor enum Motion {
+#if DRIVER
+    /// The test Macs have Reduce Motion switched on, which would leave every animation untested.
+    static let reduced = false
+#else
     static var reduced: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+#endif
 
     static func spring(_ key: String, stiffness: CGFloat = 420, damping: CGFloat = 34) -> CASpringAnimation {
         let a = CASpringAnimation(keyPath: key)

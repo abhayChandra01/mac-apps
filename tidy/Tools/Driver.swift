@@ -154,6 +154,7 @@ import AppKit
         start()
         for _ in 1...45 { await wait(0.01); if let x = v.layer?.presentation()?.frame.minX, x != seen.last { seen.append(x) } }
         let step = zip(seen, seen.dropFirst()).map { abs($1 - $0) }.max() ?? 0
+        print("Reduce Motion on this Mac: \(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion), positions \(seen.map { Int($0) })")
         check(seen.count > 8 && step < 120, "\(what) is animated: \(seen.count) positions, largest step \(Int(step)) points")
     }
     static func row(_ n: String) -> CGPoint {
