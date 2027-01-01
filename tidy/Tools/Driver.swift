@@ -351,6 +351,29 @@ import AppKit
         Shelf.shared.clear(); await wait(0.5)
         check(!s0.open && Paths.exists(docs + "/Logo.svg") && Paths.exists(docs + "/Notes.md"), "clearing the shelf closes it and leaves the files alone")
 
+        // 0.2 crashed when the pointer was below the last row of a grid. Every spot is tried here, with few files and many, with and without dividers.
+        let few = home + "/Few"
+        try? FileManager.default.createDirectory(atPath: few, withIntermediateDirectories: true)
+        for n in 1...3 { try? "note".write(toFile: few + "/note \(n).txt", atomically: true, encoding: .utf8) }
+        for folder in [few, docs] {
+            pane.navigate(folder); await wait(0.5)
+            for l in [Look.grid, .list, .size] { for k in [SortKey.name, .added] {
+                pane.setLook(l); pane.sort(by: k)
+                let v = pane.items
+                for y in stride(from: CGFloat(-50), through: max(v.bounds.height, 900) + 3000, by: 7) {
+                    for x in stride(from: CGFloat(-20), through: v.bounds.width + 40, by: 31) {
+                        if let i = v.index(at: CGPoint(x: x, y: y)), !v.rect(i).contains(CGPoint(x: x, y: y)) { check(false, "wrong file at \(x), \(y)") }
+                    }
+                }
+            } }
+        }
+        pane.navigate(few); pane.setLook(.grid); pane.sort(by: .name); await wait(0.6)
+        let under = screen(pane.items, 80, pane.items.visibleRect.maxY - 12), first = pane.items.rect(0)
+        await background { for i in 0...30 { post(.mouseMoved, CGPoint(x: under.x + CGFloat(i) * 12, y: under.y - CGFloat(i % 5) * 20)); usleep(12_000) } }
+        await mouse(screen(pane.items, first.midX, first.minY + 40), under); await wait(0.6)
+        check(Paths.exists(few + "/note 1.txt") && pane.items.entries.count == 3, "pointing and dragging below the last row is safe")
+        pane.setLook(.list)
+
         // Speed and memory with a very large folder.
         let big = home + "/Big"
         for _ in 0..<2 {

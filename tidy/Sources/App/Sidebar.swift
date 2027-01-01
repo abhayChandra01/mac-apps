@@ -458,7 +458,7 @@ final class SidebarView: Box {
         // Open, the shelf covers everything under the window buttons and the places step out of sight.
         let top: CGFloat = 44, tall = shelf.open ? max(120, bounds.height - top - 10) : shelf.tall
         let seen: CGFloat = shelf.open ? 0 : 1
-        if scroll.alphaValue != seen { Motion.views(0.16) { scroll.animator().alphaValue = seen } }
+        if scroll.alphaValue != seen { Motion.views(shelf.open ? 0.07 : 0.2) { scroll.animator().alphaValue = seen } }
         shelf.frame = CGRect(x: 10, y: bounds.height - tall - 10, width: bounds.width - 12, height: tall)
         scroll.frame = CGRect(x: 0, y: top, width: bounds.width, height: max(0, (shelf.open ? bounds.height - shelf.tall - 10 : shelf.frame.minY) - top - 8))
         var y: CGFloat = 4
