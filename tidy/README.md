@@ -19,7 +19,7 @@ A small, fast file manager for Mac. Native Swift and AppKit, with no web view an
 | Sorting | Name, size, date added, modified, created or kind (⌥⌘1 to ⌥⌘6), with dividers such as Today and Yesterday |
 | Command palette | ⌘K jumps to any folder or runs any command by name |
 | Search | ⌘F. Also understands `kind:pdf`, `>10mb`, `ext:txt` and `date:week` |
-| Shelf | ⌘S or a drag parks files in the sidebar while you find where they belong. Parked files turn gray in their folder. Open the shelf over the whole sidebar to take files out one by one |
+| Shelf | Drag files to the right edge or the bottom right corner and a sidebar slides in to hold them (or press ⌘S). Drag files out one at a time, or select several and take them together. Parked files turn gray in their folder. ⌥⌘S shows and hides it |
 | Path | Select something to see its size and its path, starting from a folder you know |
 | Undo for files | ⌘Z reverses copies, moves, renames, replacements and Trash |
 | Batch rename | ⇧⌘R on several files: replace, number or patterns, with a live preview |

@@ -760,7 +760,7 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
         guard !urls.isEmpty else { return }
         NSSharingServicePicker(items: urls).show(relativeTo: footer.bounds, of: footer, preferredEdge: .minY)
     }
-    @objc func addToShelf(_ s: Any?) { Shelf.shared.add(current.map(\.path)) }
+    @objc func addToShelf(_ s: Any?) { Shelf.shared.add(current.map(\.path)); root?.showShelf() }
     @objc func addPin(_ s: Any?) { Places.pin(current.filter(\.isFolder).map(\.path)) }
     @objc func setWallpaper(_ s: Any?) {
         guard let e = current.first, e.kind == .image, let screen = window?.screen else { return }
@@ -920,6 +920,13 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
         return m
     }
 
+    /// Commands that act on the selected files.
+    static let onFiles: Set<Selector> = [
+        #selector(openSelection(_:)), #selector(openInNewTab(_:)), #selector(openInOtherPane(_:)), #selector(rename(_:)), #selector(duplicate(_:)),
+        #selector(cut(_:)), #selector(copy(_:)), #selector(moveToTrash(_:)), #selector(deleteNow(_:)), #selector(compress(_:)), #selector(share(_:)),
+        #selector(addToShelf(_:)), #selector(quickLook(_:)), #selector(newFolderWithSelection(_:)), #selector(extract(_:)),
+    ]
+
     func validateMenuItem(_ i: NSMenuItem) -> Bool {
         let n = current.count
         switch i.action {
@@ -936,10 +943,7 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
         case #selector(extract(_:)): return n > 0 && current.allSatisfy(FileActions.canExtract)
         case #selector(paste(_:)), #selector(pasteMoving(_:)):
             return NSPasteboard.general.availableType(from: [.fileURL, .png, .tiff, .string]) != nil
-        case #selector(openSelection(_:)), #selector(openInNewTab(_:)), #selector(openInOtherPane(_:)), #selector(rename(_:)), #selector(duplicate(_:)),
-             #selector(cut(_:)), #selector(copy(_:)), #selector(moveToTrash(_:)), #selector(deleteNow(_:)), #selector(compress(_:)), #selector(share(_:)),
-             #selector(addToShelf(_:)), #selector(quickLook(_:)), #selector(newFolderWithSelection(_:)):
-            return n > 0
+        case let a?: return n > 0 || !PaneView.onFiles.contains(a)
         default: return true
         }
     }

@@ -216,14 +216,18 @@ import AppKit
         await shot("07-shelf", delay: 1)
         w.root.closeSplit(); await wait(0.4)
         pane.navigate(docs); pane.setLook(.list); await wait(0.5)
-        let shelf = w.root.sidebar.shelf, low = shelf.frame
-        shelf.setOpen(true)
+        let shelf = w.root.shelf, before = pane.frame
+        check(shelf.isHidden && w.root.shelfState == .hidden, "the shelf is hidden even while it holds files")
+        w.toggleShelf(nil)
         for n in 1...3 { await shot("07b-shelf-opening-\(n)", delay: 0.01) }
         await shot("07c-shelf-open", delay: 0.9)
-        check(shelf.frame.minY < 60 && abs(shelf.frame.maxY - low.maxY) < 1 && shelf.frame.height > 300, "the shelf opens over the whole sidebar")
-        pane.setLook(.grid); await shot("07d-shelved-grid", delay: 1); pane.setLook(.list)
-        shelf.setOpen(false); await wait(0.6)
-        check(abs(shelf.frame.height - low.height) < 1, "and closes again")
+        check(!shelf.isHidden && abs(shelf.frame.maxX - (w.root.bounds.width - Metric.gap)) < 1 && shelf.frame.height == pane.frame.height && pane.frame.maxX < shelf.frame.minX, "the shelf is a full right sidebar and the files make room")
+        pane.setLook(.grid); await shot("07d-shelved-grid", delay: 1)
+        check(fills() == nil, "the grid fits beside the shelf \(fills() ?? "")")
+        w.toggleInspector(nil); await wait(0.6); check(pane.frame.maxX < shelf.frame.minX, "the shelf and the details panel share the right side"); w.toggleInspector(nil); await wait(0.6)
+        w.toggleShelf(nil); await wait(0.9)
+        check(shelf.isHidden && pane.frame == before && fills() == nil, "closing the shelf gives the space back \(fills() ?? "")")
+        pane.setLook(.list)
         Shelf.shared.clear(); await wait(0.4)
         pane.navigate(home); pane.setLook(.size)
         await shot("08-size", delay: 2)
@@ -369,20 +373,61 @@ import AppKit
 
         // The shelf with a real mouse.
         pane.navigate(docs); await wait(0.8)
-        let s0 = w.root.sidebar.shelf
-        await mouse(row("Notes.md"), screen(s0, s0.bounds.midX, s0.bounds.midY)); await wait(0.8)
-        await mouse(row("Logo.svg"), screen(s0, s0.bounds.midX, s0.bounds.midY)); await wait(0.8)
-        check(Shelf.shared.paths == [docs + "/Notes.md", docs + "/Logo.svg"] && Paths.exists(docs + "/Notes.md"), "dragging files to the shelf keeps them where they are")
+        let s0 = w.root.shelf, r0 = w.root
+        func corner() -> CGPoint { screen(r0, r0.bounds.width - 40, r0.bounds.height - 60) }
+        func edge() -> CGPoint { screen(r0, r0.bounds.width - 18, 260) }
+        func onShelf(_ n: String) -> CGPoint {
+            guard let (v, p) = s0.rowPoint(docs + "/" + n) else { check(false, "\(n) should be on the shelf"); return screen(s0, 90, 90) }
+            return screen(v, p.x, p.y)
+        }
+        // A short drag inside the folder must leave it hidden.
+        let a = row("Notes.md")
+        await mouse(a, CGPoint(x: a.x + 60, y: a.y + 30)) { check(s0.isHidden, "a drag inside the folder leaves the shelf hidden"); await full("31a-drag-hint") }
+        await wait(0.8); await back(docs)
+        check(s0.isHidden && Shelf.shared.paths.isEmpty && Paths.exists(docs + "/Notes.md"), "and nothing moves")
+        // Out to the corner and back again: it comes and goes.
+        await mouse(row("Notes.md"), corner()) {
+            check(!s0.isHidden && r0.shelfState == .over, "dragging a file to the bottom right corner brings the shelf in")
+            await full("31b-drag-to-corner")
+            let c = corner(), mid = screen(pane, 200, pane.bounds.height - 60)
+            await background { for i in 1...12 { let f = CGFloat(i) / 12; post(.leftMouseDragged, CGPoint(x: c.x + (mid.x - c.x) * f, y: c.y + (mid.y - c.y) * f)); usleep(16_000) }; usleep(600_000) }
+            check(r0.shelfState == .hidden, "moving away sends it off again")
+            await background { for i in 1...12 { let f = CGFloat(i) / 12; post(.leftMouseDragged, CGPoint(x: mid.x + (c.x - mid.x) * f, y: mid.y + (c.y - mid.y) * f)); usleep(16_000) }; usleep(500_000) }
+        }
+        await wait(0.9)
+        check(Shelf.shared.paths == [docs + "/Notes.md"] && r0.shelfState == .docked && Paths.exists(docs + "/Notes.md"), "dropping it there keeps it on the shelf and the file stays where it is \(Shelf.shared.paths) \(r0.shelfState)")
+        w.toggleShelf(nil); await wait(0.7)
+        await mouse(row("Logo.svg"), edge()); await wait(0.9)
+        check(Shelf.shared.paths.count == 2 && r0.shelfState == .docked, "the right edge works the same way")
+        // The folder drag from the request.
+        await mouse(row("Taxes"), screen(s0, 130, s0.bounds.height - 120)); await wait(0.9)
+        check(Shelf.shared.paths.count == 3, "a folder can be dropped on the open shelf")
         await shot("31-on-shelf", delay: 0.1)
-        await mouse([screen(s0, 60, 16)], drag: false); await wait(0.9)
-        check(s0.open, "clicking the shelf opens it")
-        // The newest file is the first row.
-        await mouse(screen(s0, 70, 50), row("Travel")); await wait(1.2)
-        check(Paths.exists(docs + "/Travel/Logo.svg") && Shelf.shared.paths == [docs + "/Notes.md"], "one file can be dragged out of the open shelf")
+        // One at a time.
+        await mouse(onShelf("Logo.svg"), row("Travel")); await wait(1.2)
+        check(Paths.exists(docs + "/Travel/Logo.svg") && Set(Shelf.shared.paths) == [docs + "/Notes.md", docs + "/Taxes"], "one file can be dragged out on its own")
         Ops.shared.undo(); await wait(0.9)
         await back(docs)
-        Shelf.shared.clear(); await wait(0.5)
-        check(!s0.open && Paths.exists(docs + "/Logo.svg") && Paths.exists(docs + "/Notes.md"), "clearing the shelf closes it and leaves the files alone")
+        // All together.
+        Shelf.shared.add([docs + "/Logo.svg", docs + "/Contract.docx"]); await wait(0.5)
+        pick("Budget 2026.xlsx")
+        await mouse([onShelf("Logo.svg")], drag: false); await wait(0.3)
+        check(s0.selection == [docs + "/Logo.svg"], "a click selects one file on the shelf")
+        check(NSApp.target(forAction: #selector(PaneView.moveToTrash(_:))) == nil, "Move to Trash cannot reach the folder while the shelf has the focus")
+        NSApp.sendAction(#selector(NSResponder.selectAll(_:)), to: nil, from: nil); await wait(0.2)
+        check(s0.selection.count == 4 && pane.items.selection.count == 1, "Select All selects everything on the shelf")
+        await shot("31c-shelf-all", delay: 0.2)
+        await mouse(onShelf("Notes.md"), row("Travel")) { await full("31d-dragging-all") }
+        await wait(1.3)
+        check(["Notes.md", "Logo.svg", "Contract.docx", "Taxes"].allSatisfy { Paths.exists(docs + "/Travel/" + $0) } && Shelf.shared.paths.isEmpty, "a selection is dragged out together")
+        await wait(0.8)
+        check(s0.isHidden, "an empty shelf hides itself")
+        Ops.shared.undo(); await wait(1)
+        await back(docs)
+        check(["Notes.md", "Logo.svg", "Contract.docx", "Taxes"].allSatisfy { Paths.exists(docs + "/" + $0) }, "undo brings all of them back")
+        Shelf.shared.add([docs + "/Notes.md"]); w.toggleShelf(nil); await wait(0.6)
+        Shelf.shared.clear(); await wait(1)
+        check(s0.isHidden && Paths.exists(docs + "/Notes.md"), "clearing the shelf closes it and leaves the files alone")
 
         // 0.2 crashed when the pointer was below the last row of a grid. Every spot is tried here, with few files and many, with and without dividers.
         let few = home + "/Few"

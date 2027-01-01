@@ -11,12 +11,30 @@ final class RootView: Box {
     var ratio: CGFloat = 0.5
     private let sideButton = SoftButton("sidebar.left", tip: "Show or hide sidebar"), findButton = SoftButton("magnifyingglass", tip: "Search (⌘F)")
     private let splitButton = SoftButton("rectangle.split.2x1", tip: "Two folders side by side"), infoButton = SoftButton("sidebar.right", tip: "Details")
+    private let shelfButton = SoftButton("tray.full", tip: "Shelf")
+
+    /// Hidden most of the time. `over` floats above the files while a drag is under way, so nothing moves under
+    /// the pointer. `docked` is a real sidebar the files make room for.
+    enum ShelfState { case hidden, over, docked }
+    let shelf = ShelfView()
+    private(set) var shelfState = ShelfState.hidden
+    private let shelfTab = ShelfTab()
+    private var dragStart: CGPoint?, dragArmed = false, dragWatch: DispatchWorkItem?
 
     init() {
         super.init()
         fill = { T.window }
-        for v in [sidebar, tabs, handle, sideButton, findButton, splitButton, infoButton] as [NSView] { addSubview(v) }
+        for v in [sidebar, tabs, handle, sideButton, findButton, splitButton, infoButton, shelfButton] as [NSView] { addSubview(v) }
+        addSubview(shelf)
+        addSubview(shelfTab)
         addSubview(toasts)
+        shelf.root = self
+        shelf.isHidden = true
+        shelfButton.isHidden = true
+        shelfButton.action = { [weak self] in self?.window_?.toggleShelf(nil) }
+        registerForDraggedTypes(Drag.types)
+        NotificationCenter.default.addObserver(self, selector: #selector(shelfChanged), name: Shelf.changed, object: nil)
+        shelfChanged()
         sidebar.root = self
         handle.onDrag = { [weak self] x in self?.dragSplit(x) }
         sideButton.action = { [weak self] in self?.window_?.toggleSidebar(nil) }
@@ -35,7 +53,7 @@ final class RootView: Box {
         while panes.count < n {
             let p = PaneView()
             p.root = self
-            addSubview(p, positioned: .below, relativeTo: toasts)
+            addSubview(p, positioned: .below, relativeTo: shelf)
             panes.append(p)
         }
         activeIndex = min(activeIndex, n - 1)
@@ -98,7 +116,7 @@ final class RootView: Box {
         if on, inspector == nil {
             let i = Inspector()
             i.onTags = { [weak self] in self?.panes.forEach { $0.items.refreshTags() } }
-            addSubview(i, positioned: .below, relativeTo: toasts)
+            addSubview(i, positioned: .below, relativeTo: shelf)
             i.frame = CGRect(x: bounds.width, y: Metric.topBar, width: 224, height: max(0, bounds.height - Metric.topBar - Metric.gap))
             inspector = i
             i.show(active.current, folder: active.folder)
@@ -108,6 +126,92 @@ final class RootView: Box {
         }
     }
 
+    // MARK: Shelf
+
+    @objc private func shelfChanged() {
+        let n = Shelf.shared.paths.count, had = !shelfButton.isHidden
+        shelfButton.title = n > 0 ? "\(n)" : nil
+        shelfButton.isHidden = n == 0
+        needsLayout = true
+        if n > 0 && window != nil { Motion.scale(shelfButton.layer, from: had ? 1.2 : 0.5, damping: 16) }
+        // Nothing left to show, so it steps aside on its own.
+        if n == 0 && shelfState == .docked {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in if Shelf.shared.paths.isEmpty { self?.hideShelf() } }
+        }
+    }
+    private func slideIn(_ s: ShelfState) {
+        shelf.isHidden = false
+        shelf.alphaValue = 1
+        shelfState = s
+        shelfButton.isOn = true
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+        // A looser spring than the rest of the app, so it lands with a small bounce.
+        Motion.slide(shelf.layer, from: CGPoint(x: ShelfView.wide + 20, y: 0), stiffness: 330, damping: 25)
+    }
+    func showShelf() {
+        switch shelfState {
+        case .docked: return
+        case .over: shelfState = .docked; animateLayout()
+        case .hidden:
+            Shelf.shared.prune()
+            shelf.isHidden = false
+            shelfState = .docked
+            shelfButton.isOn = true
+            animateLayout()
+        }
+    }
+    func hideShelf() {
+        guard shelfState != .hidden else { return }
+        shelfState = .hidden
+        shelfButton.isOn = false
+        if window?.firstResponder === shelf { focusFiles() }
+        animateLayout()
+    }
+    /// Files were dropped on it, so it stays and the folder makes room.
+    func keepShelf() { showShelf() }
+
+    private func atEdge(_ p: CGPoint) -> Bool {
+        guard p.y > Metric.topBar else { return false }
+        return p.x > bounds.width - 44 || p.x > bounds.width - 130 && p.y > bounds.height - 150
+    }
+    /// Called for every step of a file drag over this window.
+    func dragMoved(_ i: NSDraggingInfo) {
+        guard !(i.draggingSource is ShelfView), !Drag.list(i).isEmpty else { return }
+        let p = convert(i.draggingLocation, from: nil)
+        // A drag that leaves the window says nothing more, so silence counts as the end.
+        dragWatch?.cancel()
+        let watch = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.dragFinished() } }
+        dragWatch = watch
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: watch)
+        if dragStart == nil {
+            dragStart = p
+            dragArmed = !atEdge(p)
+            if shelfState == .hidden { peek(true) }
+        }
+        // Files that already sit at the edge can be picked up without the shelf jumping in.
+        if !dragArmed, let s = dragStart, !atEdge(p) || hypot(p.x - s.x, p.y - s.y) > 90 { dragArmed = true }
+        if shelfState == .hidden && dragArmed && atEdge(p) { peek(false); slideIn(.over) }
+        else if shelfState == .over && p.x < shelf.frame.minX - 20 { hideShelf(); peek(true) }
+    }
+    func dragFinished() {
+        dragWatch?.cancel()
+        dragWatch = nil
+        guard dragStart != nil else { return }
+        dragStart = nil
+        peek(false)
+        if shelfState == .over { hideShelf() }
+    }
+    private func peek(_ on: Bool) {
+        guard on == shelfTab.isHidden else { return }
+        shelfTab.isHidden = !on
+        if on { shelfTab.applyTheme(); Motion.slide(shelfTab.layer, from: CGPoint(x: 60, y: 0), stiffness: 330, damping: 22) }
+    }
+    /// The gaps between panes, the top bar and the details panel take no files, but a drag across them still counts.
+    override func draggingEntered(_ i: NSDraggingInfo) -> NSDragOperation { dragMoved(i); return [] }
+    override func draggingUpdated(_ i: NSDraggingInfo) -> NSDragOperation { dragMoved(i); return [] }
+    override func draggingEnded(_ i: NSDraggingInfo) { dragFinished() }
+
     func animateLayout() {
         // While the animation runs, scroll views still report their old width. Once it ends the files are
         // laid out again at the final width, so they always fill the space a closed side panel leaves.
@@ -116,6 +220,7 @@ final class RootView: Box {
             self.panes.forEach { $0.needsLayout = true }
             self.layoutSubtreeIfNeeded()
             self.panes.forEach { $0.items.reconfigure() }
+            if self.shelfState == .hidden { self.shelf.isHidden = true }
         })
     }
 
@@ -129,9 +234,12 @@ final class RootView: Box {
         sideButton.frame = CGRect(x: Prefs.sidebarHidden ? (full ? 10 : 84) : side - 28, y: (top - 24) / 2, width: 28, height: 24)
         var x = bounds.width - gap - 28
         for b in [infoButton, splitButton, findButton] { b.frame = CGRect(x: x, y: (top - 24) / 2, width: 28, height: 24); x -= 30 }
+        if !shelfButton.isHidden { let w = shelfButton.fitting; shelfButton.frame = CGRect(x: x + 28 - w, y: (top - 24) / 2, width: w, height: 24); x -= w + 2 }
         let start = Prefs.sidebarHidden ? sideButton.frame.maxX + 8 : left
         tabs.frame = CGRect(x: start, y: 0, width: max(60, x + 24 - start), height: top)
-        let info: CGFloat = inspector == nil ? 0 : 224 + gap
+        // In a narrow window the shelf floats above the files instead of squeezing them.
+        let docked = shelfState == .docked && bounds.width - left - 2 * gap - ShelfView.wide > 260
+        let info: CGFloat = max(inspector == nil ? 0 : 224 + gap, docked ? ShelfView.wide + gap : 0)
         let area = CGRect(x: left, y: top, width: max(120, bounds.width - left - gap - info), height: max(60, bounds.height - top - gap))
         inspector?.frame = CGRect(x: area.maxX + gap, y: top, width: 224, height: area.height)
         if panes.count == 2 {
@@ -140,6 +248,8 @@ final class RootView: Box {
             panes[1].frame = CGRect(x: area.minX + w + gap, y: top, width: area.width - w - gap, height: area.height)
             handle.frame = CGRect(x: area.minX + w, y: top, width: gap, height: area.height)
         } else { panes[0].frame = area }
+        shelf.frame = CGRect(x: shelfState == .hidden ? bounds.width + 12 : bounds.width - gap - ShelfView.wide, y: top, width: ShelfView.wide, height: area.height)
+        shelfTab.frame = CGRect(x: bounds.width - 52, y: bounds.height - 112, width: 52, height: 66)
         toasts.frame = CGRect(x: area.minX, y: 0, width: area.width, height: bounds.height)
         subviews.compactMap { $0 as? Sheet }.forEach { $0.frame = bounds }
     }
@@ -153,6 +263,8 @@ final class RootView: Box {
     }
     /// Menu commands reach the active pane even when nothing in it has focus.
     override func supplementalTarget(forAction a: Selector, sender: Any?) -> Any? {
+        // While the shelf has the focus, Move to Trash and the like must not reach files selected in the folder beside it.
+        if window?.firstResponder === shelf && PaneView.onFiles.contains(a) { return nil }
         active.responds(to: a) ? active : super.supplementalTarget(forAction: a, sender: sender)
     }
     override var mouseDownCanMoveWindow: Bool { true }
@@ -292,6 +404,7 @@ final class BrowserWindow: NSWindowController, NSWindowDelegate, NSMenuItemValid
     }
     @objc func toggleSidebar(_ s: Any?) { Prefs.sidebarHidden.toggle(); root.animateLayout() }
     @objc func toggleInspector(_ s: Any?) { Prefs.inspector.toggle(); root.setInspector(Prefs.inspector); root.animateLayout() }
+    @objc func toggleShelf(_ s: Any?) { if root.shelfState == .hidden { root.showShelf() } else { root.hideShelf() } }
     @objc func toggleSplit(_ s: Any?) { if root.panes.count == 2 { root.closeSplit() } else { root.openBeside(root.active.folder) } }
     @objc func toggleHidden(_ s: Any?) { Prefs.hidden.toggle(); BrowserWindow.all.forEach { $0.everyPane { $0.prefsChanged() } } }
     @objc func toggleFolderSizes(_ s: Any?) { Prefs.folderSizes.toggle(); BrowserWindow.all.forEach { $0.everyPane { $0.prefsChanged() } } }
@@ -316,6 +429,7 @@ final class BrowserWindow: NSWindowController, NSWindowDelegate, NSMenuItemValid
         case #selector(toggleRoomy(_:)): i.state = Prefs.roomy ? .on : .off
         case #selector(toggleSplit(_:)): i.state = root.panes.count == 2 ? .on : .off
         case #selector(toggleInspector(_:)): i.state = Prefs.inspector ? .on : .off
+        case #selector(toggleShelf(_:)): i.state = root.shelfState == .hidden ? .off : .on
         case #selector(toggleSidebar(_:)): i.state = Prefs.sidebarHidden ? .off : .on
         case #selector(moveToOtherPane(_:)), #selector(copyToOtherPane(_:)): return root.panes.count == 2 && !root.active.current.isEmpty
         case #selector(focusOtherPane(_:)): return root.panes.count == 2

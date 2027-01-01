@@ -109,6 +109,7 @@ import AppKit
             m.addItem(.separator())
             add(m, "Sidebar", #selector(BrowserWindow.toggleSidebar(_:)), "s", [.command, .control])
             add(m, "Details", #selector(BrowserWindow.toggleInspector(_:)), "i")
+            add(m, "Shelf", #selector(BrowserWindow.toggleShelf(_:)), "s", [.command, .option])
             add(m, "Hidden Files", #selector(BrowserWindow.toggleHidden(_:)), ".", [.command, .shift])
             add(m, "Folder Sizes", #selector(BrowserWindow.toggleFolderSizes(_:)), "j", [.command, .shift])
             add(m, "Roomy Rows", #selector(BrowserWindow.toggleRoomy(_:)))

@@ -282,9 +282,9 @@ enum TextCache {
     }
 
     /// Slides a layer from where it used to be to where it is now.
-    static func slide(_ layer: CALayer?, from delta: CGPoint) {
+    static func slide(_ layer: CALayer?, from delta: CGPoint, stiffness: CGFloat = 420, damping: CGFloat = 34) {
         guard let layer, !reduced, abs(delta.x) + abs(delta.y) > 0.5 else { return }
-        let a = spring("position")
+        let a = spring("position", stiffness: stiffness, damping: damping)
         a.isAdditive = true
         a.fromValue = NSValue(point: delta)
         a.toValue = NSValue(point: .zero)
@@ -302,21 +302,6 @@ enum TextCache {
         a.fromValue = NSValue(caTransform3D: m(from))
         a.toValue = NSValue(caTransform3D: m(to))
         layer.add(a, forKey: "scale")
-    }
-
-    /// Springs a layer from one frame to another. Position and height use the same spring, so the edge that
-    /// stays put really stays put while the other one bounces.
-    static func grow(_ layer: CALayer?, from a: CGRect, to b: CGRect, damping: CGFloat = 25) {
-        guard let layer, !reduced, a != b else { return }
-        let move = spring("position", stiffness: 340, damping: damping)
-        move.isAdditive = true
-        move.fromValue = NSValue(point: CGPoint(x: a.minX - b.minX, y: a.minY - b.minY))
-        move.toValue = NSValue(point: .zero)
-        let size = spring("bounds.size.height", stiffness: 340, damping: damping)
-        size.fromValue = a.height
-        size.toValue = b.height
-        layer.add(move, forKey: "growPosition")
-        layer.add(size, forKey: "growSize")
     }
 
     static func fade(_ layer: CALayer?, from: Float, to: Float, _ time: CFTimeInterval = 0.16, delay: CFTimeInterval = 0) {

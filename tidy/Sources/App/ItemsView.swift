@@ -637,6 +637,7 @@ final class ItemsView: Box, NSDraggingSource, NSTextFieldDelegate {
         context == .withinApplication ? [.copy, .move, .generic] : [.copy, .move, .link, .generic, .delete]
     }
     func draggingSession(_ s: NSDraggingSession, endedAt p: NSPoint, operation: NSDragOperation) {
+        Drag.root(self)?.dragFinished()
         lifting = false
         repaint()
         // The Dock's Trash reports a delete and leaves the moving to us.
@@ -647,6 +648,7 @@ final class ItemsView: Box, NSDraggingSource, NSTextFieldDelegate {
 
     override func draggingEntered(_ i: NSDraggingInfo) -> NSDragOperation { draggingUpdated(i) }
     override func draggingUpdated(_ info: NSDraggingInfo) -> NSDragOperation {
+        Drag.root(self)?.dragMoved(info)
         let p = convert(info.draggingLocation, from: nil)
         let vis = visibleRect
         if p.y > vis.maxY - 26 && vis.maxY < bounds.maxY { scroll(NSPoint(x: 0, y: min(bounds.maxY - vis.height, vis.minY + 10))) }
@@ -681,7 +683,7 @@ final class ItemsView: Box, NSDraggingSource, NSTextFieldDelegate {
         RunLoop.main.add(springTimer!, forMode: .eventTracking)
     }
     override func draggingExited(_ i: NSDraggingInfo?) { setDrop(nil); setDropHover(false) }
-    override func draggingEnded(_ i: NSDraggingInfo) { setDrop(nil); setDropHover(false) }
+    override func draggingEnded(_ i: NSDraggingInfo) { setDrop(nil); setDropHover(false); Drag.root(self)?.dragFinished() }
     override func performDragOperation(_ info: NSDraggingInfo) -> Bool {
         let target = dropIndex.flatMap { $0 < entries.count ? entries[$0] : nil }
         let into = target?.path ?? folder
@@ -729,6 +731,9 @@ final class SectionHead: Quiet {
 @MainActor enum Drag {
     static let types: [NSPasteboard.PasteboardType] = [.fileURL] + NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) }
     private static var sequence = -1, cached: Set<String> = [], ordered: [String] = []
+
+    /// The window's contents, which decide when the shelf slides in.
+    static func root(_ v: NSView) -> RootView? { (v.window?.windowController as? BrowserWindow)?.root }
 
     /// Reading the pasteboard is slow, so it happens once per drag.
     private static func load(_ info: NSDraggingInfo) {
