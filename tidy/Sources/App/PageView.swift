@@ -127,8 +127,7 @@ final class PageCanvas: Box, NSTextFieldDelegate {
         paper.shadowOpacity = 0.18; paper.shadowRadius = 8; paper.shadowOffset = CGSize(width: 0, height: 3)
         marks.masksToBounds = true
         ring.fillColor = nil; ring.lineWidth = 1.5; ring.lineDashPattern = [4, 3]
-        live.fillColor = PageMark.yellow
-        live.compositingFilter = "multiplyBlendMode"
+        live.fillColor = PageMark.yellow.copy(alpha: 0.4)
         for l in [ring, live] { l.actions = ["path": NSNull(), "position": NSNull(), "bounds": NSNull()] }
         for l in [paper, marks, live, ring] { layer?.addSublayer(l) }
         cropper.isHidden = true
@@ -177,6 +176,7 @@ final class PageCanvas: Box, NSTextFieldDelegate {
             reader.draw(bare, i, fit: frameOfPage.size, scale: scale, marks: false) { [weak self] img in
                 guard let self, self.token == t else { return }
                 self.paper.contents = img
+                self.place() // Highlights show the page through them.
             }
         }
         place()
@@ -203,21 +203,29 @@ final class PageCanvas: Box, NSTextFieldDelegate {
             if let c { m.draw(c) }
             l.contents = c?.makeImage()
             l.frame = r
-        default:
+        case .highlight:
+            // Like a marker pen, and like the saved file, the words under it stay dark. So the layer holds
+            // the piece of the page it covers, multiplied with the colour.
+            let r = m.bounds.applying(t).integral.intersection(marks.bounds)
+            l = layers[m.id] ?? Quiet()
+            guard !r.isEmpty, let c = CGContext(data: nil, width: max(1, Int(r.width * scale)), height: max(1, Int(r.height * scale)), bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { l.contents = nil; break }
+            c.scaleBy(x: scale, y: scale)
+            let up = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: -r.minX, ty: r.maxY)
+            c.clip(to: m.rects.map { $0.applying(t).applying(up) })
+            if let img = paper.contents, CFGetTypeID(img as CFTypeRef) == CGImage.typeID {
+                c.draw(img as! CGImage, in: marks.bounds.applying(up))
+            }
+            c.concatenate(t.concatenating(up))
+            m.draw(c)
+            l.contents = c.makeImage()
+            l.frame = r
+        case .ink:
             let s = layers[m.id] as? CAShapeLayer ?? CAShapeLayer()
             s.actions = ["path": NSNull(), "position": NSNull(), "bounds": NSNull(), "lineWidth": NSNull()]
             s.frame = marks.bounds
-            if m.kind == .ink {
-                s.path = m.inkPath.copy(using: &t)
-                s.fillColor = nil; s.strokeColor = CGColor(srgbRed: 0.05, green: 0.08, blue: 0.3, alpha: 1)
-                s.lineWidth = m.width * zoom; s.lineCap = .round; s.lineJoin = .round
-            } else {
-                let p = CGMutablePath(); m.rects.forEach { p.addRect($0, transform: t) }
-                s.path = p
-                // Like a marker pen, and like the saved file: the words under it stay dark.
-                s.fillColor = PageMark.yellow
-                s.compositingFilter = "multiplyBlendMode"
-            }
+            s.path = m.inkPath.copy(using: &t)
+            s.fillColor = nil; s.strokeColor = CGColor(srgbRed: 0.05, green: 0.08, blue: 0.3, alpha: 1)
+            s.lineWidth = m.width * zoom; s.lineCap = .round; s.lineJoin = .round
             l = s
         }
         if l.superlayer == nil { marks.addSublayer(l); layers[m.id] = l }

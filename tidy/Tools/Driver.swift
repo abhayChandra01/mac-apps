@@ -245,6 +245,9 @@ import AppKit
         // The menu as a person sees it.
         pick("Fjord.jpg")
         let menu = pane.contextMenu(), name = "\(out)/33-menu.png"
+        menu.update()
+        let grey = menu.items.filter { !$0.isSeparatorItem && !$0.isEnabled }.map(\.title)
+        check(grey.isEmpty && menu.items.contains { $0.title == "Convert To" }, "nothing in a picture's menu is greyed out \(grey)")
         let f = w.window!.frame, top = NSScreen.screens[0].frame.maxY - f.maxY
         let timer = Timer(timeInterval: 1.2, repeats: false) { _ in
             let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")

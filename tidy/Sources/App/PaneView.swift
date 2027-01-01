@@ -935,7 +935,7 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
         case #selector(toggleFoldersFirst(_:)): i.state = state.order.foldersFirst ? .on : .off; return true
         case #selector(extract(_:)): return n > 0 && current.allSatisfy(FileActions.canExtract)
         case #selector(convertToPDF(_:)): return targets.contains(.pdf)
-        case #selector(convertTo(_:)): return canConvert(to: i)
+        case #selector(convertTo(_:)): return i.hasSubmenu || canConvert(to: i)
         case #selector(convertAndEdit(_:)): return canEdit
         case #selector(paste(_:)), #selector(pasteMoving(_:)):
             return NSPasteboard.general.availableType(from: [.fileURL, .png, .tiff, .string]) != nil
