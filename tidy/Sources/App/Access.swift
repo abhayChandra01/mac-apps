@@ -85,6 +85,8 @@ final class AccessSheet: Sheet {
     private let hint = Label("", Txt.small, { T.second })
     private let go = Sheet.primary("Give Access") {}, each = Sheet.plain("Ask for Each Folder") {}
     private var watch: NSObjectProtocol?, busy = false, sent = false
+    /// An older Tidy asked before. Its switch still looks on after an update, but macOS no longer accepts it.
+    private let updated = !Prefs.accessAsked.isEmpty && Prefs.accessAsked != Access.identity
     override var cardWidth: CGFloat { 420 }
     override var cardHeight: CGFloat { apps.isHidden ? 222 : 280 }
 
@@ -109,7 +111,7 @@ final class AccessSheet: Sheet {
         apps.done = Access.appsDone
         each.isHidden = files.done
         go.title = files.done && apps.done ? "Done" : sent ? "Open Settings Again" : "Give Access"
-        hint.text = busy ? "Choose Allow in each question." : sent && !files.done ? "Turn on Tidy in the list, then choose Quit & Reopen." : ""
+        hint.text = busy ? "Choose Allow in each question." : sent && !files.done ? updated ? "Turn Tidy off and on again in the list, then Quit & Reopen." : "Turn on Tidy in the list, then choose Quit & Reopen." : ""
         needsLayout = true
     }
     /// Back from System Settings.
