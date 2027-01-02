@@ -175,6 +175,8 @@ final class ItemsView: Box, NSDraggingSource, NSTextFieldDelegate {
 
     func show(_ new: [Entry], change: Change = .none) {
         endRename(commit: false)
+        // A drag may be under way. Its target is a row number, which means another folder once the rows change.
+        if let i = dropIndex, i >= new.count || i >= entries.count || new[i].path != entries[i].path { setDrop(nil) }
         let before = cells.mapValues { $0.frame }
         let keep = Set(selection.compactMap { $0 < entries.count ? entries[$0].path : nil })
         let leadPath = lead.flatMap { $0 < entries.count ? entries[$0].path : nil }

@@ -150,12 +150,20 @@ import AppKit
 
     /// Follows a view on screen for half a second and checks that it really moves in small steps.
     static func glide(_ what: String, _ v: NSView, _ start: () -> Void) async {
-        var seen: [CGFloat] = []
+        var seen: [CGFloat] = [], at: [Int] = [], looks = 0
+        let t = DispatchTime.now().uptimeNanoseconds
         start()
-        for _ in 1...45 { await wait(0.01); if let x = v.layer?.presentation()?.frame.minX, x != seen.last { seen.append(x) } }
-        let step = zip(seen, seen.dropFirst()).map { abs($1 - $0) }.max() ?? 0
-        print("Reduce Motion on this Mac: \(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion), positions \(seen.map { Int($0) })")
-        check(seen.count > 8 && step < 120, "\(what) is animated: \(seen.count) positions, largest step \(Int(step)) points")
+        for _ in 1...45 { await wait(0.01); if ms(t) < 300 { looks += 1 }; if let x = v.layer?.presentation()?.frame.minX, x != seen.last { seen.append(x); at.append(Int(ms(t))) } }
+        // Per frame of 1/60 s, because a slow test Mac sometimes looks only every third frame. A jump of the whole
+        // width (284 points) still fails when it is seen up to three frames late.
+        let step = zip(zip(seen, seen.dropFirst()), zip(at, at.dropFirst())).map { abs($0.1 - $0.0) / max(1, CGFloat($1.1 - $1.0) / 16.7) }.max() ?? 0
+        print("Reduce Motion on this Mac: \(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion), positions \(seen.map { Int($0) }) at ms \(at)")
+        // Moving for the whole time means most looks find it somewhere new. A view that jumps is seen in two places at most.
+        check(seen.count >= max(4, min(9, looks / 2 + 1)) && step < 80, "\(what) is animated: \(seen.count) positions in \(looks) looks, largest step \(Int(step)) points a frame")
+    }
+    static func places(_ name: String) -> [String] {
+        let home = NSHomeDirectory()
+        return (FileManager.default.enumerator(atPath: home + "/Documents")?.compactMap { $0 as? String } ?? []).filter { Paths.name($0) == name }.map { home + "/Documents/" + $0 }
     }
     static func row(_ n: String) -> CGPoint {
         guard let i = pane.items.entries.firstIndex(where: { $0.name == n }) else {
@@ -359,9 +367,20 @@ import AppKit
         pick("Logo.svg", "Notes.md", "schema.sql"); await wait(0.3)
         await mouse(row("Notes.md"), row("Taxes"), middle: { await full("25-dragging-many") }); await wait(1.2)
         check(Paths.exists(docs + "/Taxes/Notes.md") && Paths.exists(docs + "/Taxes/schema.sql"), "dragging three files moves all of them")
+        print("Notes.md is in \(places("Notes.md"))")
         Ops.shared.undo(); await wait(0.9)
         check(Paths.exists(docs + "/Notes.md") && Paths.exists(docs + "/Logo.svg"), "undo brings all three back")
         await back(docs)
+        // Letting go just before, while and just after the folder underneath springs open.
+        for hold in [0.35, 0.45, 0.5, 0.55, 0.65] {
+            pick("Logo.svg", "Notes.md", "schema.sql"); await wait(0.2)
+            await mouse(row("Notes.md"), row("Taxes"), middle: { await wait(hold) })
+            for _ in 1...60 { if Paths.exists(docs + "/Taxes/Notes.md") && Paths.exists(docs + "/Taxes/schema.sql") { break }; await wait(0.05) }
+            check(places("Notes.md") == [docs + "/Taxes/Notes.md"] && Paths.exists(docs + "/Taxes/schema.sql"), "letting go after \(hold) s lands in the folder, now showing \(pane.folder): \(places("Notes.md"))")
+            await wait(0.4)
+            if !Paths.exists(docs + "/Notes.md") { Ops.shared.undo(); await wait(0.9) }
+            await back(docs)
+        }
         await mouse(row("Notes.md"), row("Taxes"), middle: { await wait(1.3) }); await wait(1.2)
         check(pane.folder == docs + "/Taxes", "holding a drag over a folder opens it")
         check(Paths.exists(docs + "/Taxes/Notes.md") && !Paths.exists(docs + "/Notes.md"), "dropping in the opened folder moves the file there")
