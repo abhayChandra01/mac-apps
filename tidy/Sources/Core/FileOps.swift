@@ -62,7 +62,7 @@ final class FileJob {
         let destDevice = Paths.device(destination)
         // Items on the same disk are instant (rename or clone), so only the rest count toward progress.
         for s in sources where Paths.device(Paths.parent(s)) != destDevice {
-            progress.total += Scan.measure(s, cancelled: { self.isCancelled }).bytes
+            progress.total += Scan.measure(s, cancelled: { self.isCancelled })
         }
         if progress.total > 0, let free = FileJob.freeSpace(destination), free < progress.total {
             errors.append("There isn't enough space. This needs \(Format.bytes(progress.total)) and \(Format.bytes(free)) is free.")

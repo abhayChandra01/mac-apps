@@ -109,29 +109,37 @@ enum Scan {
         }
     }
 
-    /// Total bytes and file count below a path. Never follows links and never leaves the disk it started on.
-    static func measure(_ path: String, cancelled: () -> Bool = { false }) -> (bytes: Int64, files: Int) {
+    /// Total bytes below a path. Never follows links and never leaves the disk it started on.
+    static func measure(_ path: String, cancelled: () -> Bool = { false }) -> Int64 { sizes(path, depth: 0, cancelled: cancelled)?[path] ?? 0 }
+
+    /// The size of a folder and of the folders inside it, a few levels down, from one walk through its files.
+    /// Nil when it was cancelled or the path is gone.
+    static func sizes(_ path: String, depth: Int = 3, most: Int = 20_000, cancelled: () -> Bool = { false }) -> [String: Int64]? {
         var s = Darwin.stat()
-        guard lstat(path, &s) == 0 else { return (0, 0) }
-        guard s.st_mode & S_IFMT == S_IFDIR else { return (Int64(s.st_size), 1) }
+        guard lstat(path, &s) == 0 else { return nil }
+        guard s.st_mode & S_IFMT == S_IFDIR else { return [path: Int64(s.st_size)] }
         let device = s.st_dev
-        var bytes: Int64 = 0, files = 0
-        var stack = [path]
+        // Parents always come before their folders, so adding up from the end reaches the top last.
+        var parts: [(path: String, parent: Int, bytes: Int64)] = [(path, -1, 0)]
+        var stack: [(path: String, part: Int, level: Int)] = [(path, 0, 0)]
         while let dir = stack.popLast() {
-            if cancelled() { break }
-            try? each(dir) { raw in
+            if cancelled() { return nil }
+            try? each(dir.path) { raw in
                 if raw.type == 2 {
-                    let child = Paths.join(dir, String(cString: raw.name))
+                    let child = Paths.join(dir.path, String(cString: raw.name))
                     // A folder whose device differs is another disk mounted inside this one.
                     var cs = Darwin.stat()
-                    if lstat(child, &cs) == 0 && cs.st_dev == device { stack.append(child) }
-                } else {
-                    bytes += raw.size
-                    files += 1
-                }
+                    if lstat(child, &cs) == 0 && cs.st_dev == device {
+                        var part = dir.part
+                        if dir.level < depth && parts.count < most { part = parts.count; parts.append((child, dir.part, 0)) }
+                        stack.append((child, part, dir.level + 1))
+                    }
+                } else { parts[dir.part].bytes += raw.size }
                 return true
             }
         }
-        return (bytes, files)
+        if cancelled() { return nil }
+        for i in parts.indices.reversed() where parts[i].parent >= 0 { parts[parts[i].parent].bytes += parts[i].bytes }
+        return Dictionary(parts.map { ($0.path, $0.bytes) }) { a, _ in a }
     }
 }

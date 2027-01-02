@@ -208,7 +208,7 @@ final class ItemView: Box {
             room = max(40, right - big - facts - left - 12 - (tags.isEmpty ? 0 : CGFloat(tags.count) * 5 + 9) - (state.shelved ? 18 : 0))
             name.set(e.name, Txt.body, dim, width: room, scale: scale)
             name.place(left, 6)
-            size.set(bytes.map(Format.bytes) ?? "…", Txt.strong, bytes == nil ? T.third : T.text, width: big, scale: scale)
+            size.set(bytes.map(Format.bytes) ?? (e.isLink ? "–" : "Counting…"), bytes == nil ? Txt.small : Txt.strong, bytes == nil ? T.third : T.text, width: big, scale: scale)
             size.place(right - size.bounds.width, 6)
             if facts > 0 {
                 let what = e.kind == .other && !e.ext.isEmpty ? e.ext.uppercased() : e.kind.title
@@ -216,11 +216,11 @@ final class ItemView: Box {
                 kind.place(right - big - facts, 7)
             } else { kind.clear() }
             let percent = part * 100
-            if (bytes ?? 0) > 0 {
+            if part > 0 {
                 date.set(percent < 1 ? "<1%" : "\(Int(percent.rounded()))%", Txt.small, T.third, width: 40, scale: scale, shared: true)
                 date.place(right - date.bounds.width, 24)
             } else { date.clear() }
-            bar.isHidden = (bytes ?? 0) <= 0
+            bar.isHidden = part <= 0
             bar.frame = CGRect(x: left, y: 29, width: max(4, (right - 48 - left) * share), height: 4)
             chevron.contents = nil
         } else {

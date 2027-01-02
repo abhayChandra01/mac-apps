@@ -253,7 +253,7 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
         let isNew = items.folder != path
         if isNew || watcher == nil {
             watcher = Watcher(path) { [weak self] in MainActor.assumeIsolated { self?.diskChanged() } }
-            Sizes.shared.stop()
+            Sizes.shared.stop(for: self)
         }
         pathBar.path = path
         backButton.enabled = !state.back.isEmpty
@@ -402,7 +402,7 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
     private func measureFolders() {
         // Sorting by size means little without the folders, so they are measured then too.
         guard !searching, state.look != .columns, order.key == .size || Prefs.folderSizes && state.look == .list else { return }
-        Sizes.shared.want(all.filter { $0.size < 0 && !$0.isLink }.map(\.path)) { [weak self] in self?.sizesArrived() }
+        Sizes.shared.want(all.filter { $0.size < 0 && !$0.isLink }.map(\.path), for: self) { [weak self] in self?.sizesArrived() }
     }
     /// Results come in bursts, so they are shown a few times a second at most.
     private func sizesArrived() {
@@ -572,7 +572,7 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
         if sel.isEmpty {
             var t = Format.count(list.count, searching ? "result" : "item")
             if searching && searcher != nil { t += " so far" }
-            if order.key == .size && !searching && items.total > 0 { t += "  ·  " + Format.bytes(items.total) }
+            if order.key == .size && !searching && items.total > 0 { t += "  ·  " + Format.bytes(items.total) + (items.counting ? " so far" : "") }
             footer.set(t, free: searching ? nil : FileJob.freeSpace(state.path), selected: 0, extract: false)
         } else {
             let bytes = sel.reduce(Int64(0)) { $0 + max(0, $1.size < 0 ? known[$1.path] ?? 0 : $1.size) }

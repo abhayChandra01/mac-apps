@@ -43,36 +43,3 @@ final class Watcher {
     }
     static func release() { DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { _ = malloc_zone_pressure_relief(nil, 0) } }
 }
-
-/// Folder sizes, measured in the background three at a time and remembered until the folder changes.
-@MainActor final class Sizes {
-    static let shared = Sizes()
-    private(set) var known: [String: Int64] = [:]
-    private let queue: OperationQueue = {
-        let q = OperationQueue()
-        q.maxConcurrentOperationCount = 3
-        q.qualityOfService = .utility
-        return q
-    }()
-    private var pending: Set<String> = []
-
-    func want(_ paths: [String], _ done: @escaping () -> Void) {
-        for p in paths where known[p] == nil && !pending.contains(p) {
-            pending.insert(p)
-            let op = BlockOperation()
-            op.addExecutionBlock { [weak self, weak op] in
-                let r = Scan.measure(p, cancelled: { op?.isCancelled ?? true })
-                let cancelled = op?.isCancelled ?? true
-                DispatchQueue.main.async {
-                    self?.pending.remove(p)
-                    if cancelled { return }
-                    self?.known[p] = r.bytes
-                    done()
-                }
-            }
-            queue.addOperation(op)
-        }
-    }
-    func stop() { queue.cancelAllOperations() }
-    func forget(under path: String) { known = known.filter { !Paths.isInside($0.key, path) && !Paths.isInside(path, $0.key) } }
-}

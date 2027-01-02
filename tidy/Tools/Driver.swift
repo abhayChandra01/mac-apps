@@ -243,6 +243,17 @@ import AppKit
         await shot("08-size", delay: 2)
         let sizes = pane.items.entries.map { $0.size < 0 ? Sizes.shared.known[$0.path] ?? -1 : $0.size }
         check(sizes == sizes.sorted(by: >) && (sizes.first ?? 0) > 0 && !sizes.contains(-1), "the Size view lists the biggest first, folders included \(sizes)")
+        check(!pane.items.counting, "every folder has a size")
+        // Every folder inside is known from counting this one, so it opens complete.
+        pane.navigate(docs); await wait(0.25)
+        check(pane.items.folder == docs && !pane.items.counting, "a folder inside opens with its sizes ready")
+        // Without sizes, nothing claims a share of the total.
+        Sizes.shared.forget(under: docs); pane.items.measuredChanged()
+        check(pane.items.counting, "missing sizes are noticed"); await shot("08b-counting", delay: 0)
+        pane.navigate(home); pane.navigate(docs); pane.navigate(home); await wait(0.1); pane.navigate(docs)
+        await wait(1.5)
+        check(pane.items.folder == docs && !pane.items.counting, "going back and forth while counting still finishes"); await shot("08c-counted", delay: 0)
+        pane.navigate(home); await wait(0.6)
         pane.setLook(.list); await wait(0.3)
         check(pane.order.key == .name && pane.items.entries.first?.name == pane.items.entries.sorted { Sorter.natural($0.name, $1.name) < 0 }.first { $0.isFolder }?.name, "leaving the Size view restores the usual order")
         pane.navigate(docs); await wait(0.5)

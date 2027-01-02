@@ -47,6 +47,8 @@ final class ItemsView: Box, NSDraggingSource, NSTextFieldDelegate {
     private var typed = "", typedAt = Date.distantPast
     private var largest: Int64 = 0
     private(set) var total: Int64 = 0
+    /// Some folders have no size yet. Until they all do, shares of the total would be wrong, so none are shown.
+    private(set) var counting = false
     /// Set before `show` to divide the files, for example by day.
     var grouping: SortOrder?
     /// Which date the list shows.
@@ -284,19 +286,19 @@ final class ItemsView: Box, NSDraggingSource, NSTextFieldDelegate {
 
     private func sizeOf(_ e: Entry) -> Int64? { e.size < 0 ? host?.itemsMeasured(e) : e.size }
     private func addUp() {
-        largest = 0; total = 0
-        for e in entries { let b = max(0, sizeOf(e) ?? 0); largest = max(largest, b); total += b }
+        largest = 0; total = 0; counting = false
+        for e in entries { let size = sizeOf(e), b = max(0, size ?? 0); if size == nil && !e.isLink { counting = true }; largest = max(largest, b); total += b }
     }
 
     private func setUp(_ c: ItemView, _ i: Int) {
         let e = entries[i], r = rect(i)
         if c.frame != r { c.frame = r }
         let bytes = sizeOf(e)
-        let wanted = largest > 0 && (look == .size || look == .list && (Prefs.folderSizes || grouping?.key == .size))
+        let wanted = largest > 0 && !counting && (look == .size || look == .list && (Prefs.folderSizes || grouping?.key == .size))
         let share = wanted ? CGFloat(Double(max(0, bytes ?? 0)) / Double(largest)) : 0
         let shown = share > 0.03 || look == .size ? share : 0
         c.configure(e, look: look, iconSide: iconSide, location: showLocation ? Format.short(e.parent) : nil,
-                    measured: e.size < 0 ? bytes : nil, share: shown, part: total > 0 ? Double(max(0, bytes ?? 0)) / Double(total) : 0,
+                    measured: e.size < 0 ? bytes : nil, share: shown, part: total > 0 && !counting ? Double(max(0, bytes ?? 0)) / Double(total) : 0,
                     lines: nameLines, dateKey: dateKey, state: state(i))
     }
 
