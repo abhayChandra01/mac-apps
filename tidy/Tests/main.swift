@@ -456,7 +456,8 @@ do {
         let curtain = Curtain()
         curtain.hide(app); wait(1)
         front(); wait(2)
-        check(app.isHidden && !app.isActive, "an app that comes to the front is hidden again (it came to the front without this: \(came))")
+        print("without the curtain the app came to the front: \(came)")
+        check(came && app.isHidden && !app.isActive, "an app that comes to the front is hidden again")
         curtain.stop(); app.forceTerminate()
     } else { check(false, "TextEdit opens for the test") }
 }
