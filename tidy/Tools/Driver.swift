@@ -358,6 +358,17 @@ import AppKit
         check(symbolsVisible(), "symbols are drawn")
         if ProcessInfo.processInfo.environment["TIDY_HOLD"] != nil { pane.navigate(docs); await wait(1); print("hold \(memory())"); await wait(ProcessInfo.processInfo.environment["TIDY_HOLD"] == "long" ? 12 : 0.5); print("hold end \(memory())"); return }
         if ProcessInfo.processInfo.environment["TIDY_STRESS"] != nil { await stress(); return }
+        // The question at the start. Private folders wait behind it, so macOS has nothing to ask about yet.
+        check(Access.identity.contains("cdhash") || Access.identity.contains("identifier"), "Tidy knows its signature \(Access.identity)")
+        Access.hold(); w.show(AccessSheet())
+        pane.navigate(docs); await shot("00-access", delay: 1)
+        check(pane.items.folder != docs, "a private folder isn't read before the answer")
+        NSApp.appearance = NSAppearance(named: .darkAqua); await shot("00-access-dark", delay: 0.6)
+        NSApp.appearance = NSAppearance(named: .aqua); await wait(0.3)
+        key(53, "\u{1B}"); await wait(0.8)
+        check(!Access.asking && inside(w.root, AccessSheet.self) == nil && pane.items.folder == docs && pane.items.entries.count > 3, "closing it loads the folder \(pane.items.entries.count)")
+        check(Access.isPrivate(docs + "/A/B") && Access.isPrivate("/Volumes/Disk") && !Access.isPrivate(home) && !Access.isPrivate(home + "/Documents 2"), "which folders wait")
+        Prefs.accessAsked = ""
         pane.navigate(docs)
         await shot("01-list")
         pick("Brand Guide.pdf", "Budget 2026.xlsx", "Contract.docx")

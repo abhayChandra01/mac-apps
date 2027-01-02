@@ -89,6 +89,9 @@ enum Prefs {
         get { d.data(forKey: "signature").flatMap { try? JSONDecoder().decode([[CGPoint]].self, from: $0) } ?? [] }
         set { if newValue.isEmpty { d.removeObject(forKey: "signature") } else { d.set(try? JSONEncoder().encode(newValue), forKey: "signature") } }
     }
+    /// Which Tidy, by its signature, already asked for access at the start, and for the use of Pages, Numbers and Keynote.
+    static var accessAsked: String { get { d.string(forKey: "accessAsked") ?? "" } set { d.set(newValue, forKey: "accessAsked") } }
+    static var appsAsked: String { get { d.string(forKey: "appsAsked") ?? "" } set { d.set(newValue, forKey: "appsAsked") } }
     static var session: Data? { get { d.data(forKey: "session") } set { d.set(newValue, forKey: "session") } }
 }
 

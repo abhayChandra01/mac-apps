@@ -34,6 +34,7 @@ import AppKit
         menu("Tidy") { m in
             add(m, "About Tidy", #selector(NSApplication.orderFrontStandardAboutPanel(_:)))
             m.addItem(.separator())
+            add(m, "Access to Files…", #selector(AppDelegate.showAccess(_:)))
             let accent = m.addItem(withTitle: "Accent Color", action: nil, keyEquivalent: ""), sub = NSMenu()
             for a in Theme.accents { sub.addItem(withTitle: a.name, action: #selector(AppDelegate.pickAccent(_:)), keyEquivalent: "") }
             accent.submenu = sub

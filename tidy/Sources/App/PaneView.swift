@@ -262,6 +262,8 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
         backButton.enabled = !state.back.isEmpty
         forwardButton.enabled = !state.forward.isEmpty
         root?.paneMoved(self)
+        // Loaded again once the question at the start is answered.
+        if Access.asking && Access.isPrivate(path) { return }
         DispatchQueue.global(qos: .userInitiated).async {
             var list: [Entry] = [], problem: FSError?
             do { list = Sorter.sort(try Scan.list(path, hidden: hidden), by: order, folderSizes: known) } catch { problem = error as? FSError }
@@ -406,7 +408,7 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
 
     private func measureFolders() {
         // Sorting by size means little without the folders, so they are measured then too.
-        guard !searching, state.look != .columns, order.key == .size || Prefs.folderSizes && state.look == .list else { return }
+        guard !Access.asking, !searching, state.look != .columns, order.key == .size || Prefs.folderSizes && state.look == .list else { return }
         Sizes.shared.want(all.filter { $0.size < 0 && !$0.isLink }.map(\.path), for: self) { [weak self] in self?.sizesArrived() }
     }
     /// Results come in bursts, so they are shown a few times a second at most.

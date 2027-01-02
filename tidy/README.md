@@ -44,7 +44,7 @@ Finder habits carry over: Space for Quick Look, Return to rename, ⌘↑ and ⌘
 ## Converting
 
 - The result goes beside the original, which is never changed. ⌘Z removes it.
-- macOS asks once for each of Pages, Numbers and Keynote before Tidy may use it, and may ask again after Tidy is updated, because the app isn't signed with a developer certificate.
+- On first launch Tidy asks for everything on one screen: Full Disk Access, which covers every folder and disk, and the use of Pages, Numbers and Keynote. Tidy > Access to Files… shows it again. macOS ties the answers to the app's signature, so without a certificate it forgets them after an update.
 - Pages, Numbers and Keynote are kept hidden while they convert, unless they were open already. Then their window shows for a moment.
 - CSV to Excel is done by Tidy itself. Codes with a leading zero and long ids stay text. Dates stay text too.
 - "(text only)" in a menu means the words survive but most of the layout doesn't: PDF to Word, old .doc files, and Word files when Pages isn't installed.
