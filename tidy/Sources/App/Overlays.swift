@@ -6,6 +6,8 @@ class Sheet: Box {
     var cardWidth: CGFloat { 380 }
     var cardHeight: CGFloat { 200 }
     var top: CGFloat? { nil }
+    /// Space kept free around the card, both sides together.
+    var margin: CGSize { CGSize(width: 40, height: 40) }
     var onClose: (() -> Void)?
     weak var firstField: NSView?
     private var closing = false
@@ -27,7 +29,7 @@ class Sheet: Box {
     }
     override func layout() {
         super.layout()
-        let w = min(cardWidth, bounds.width - 40), h = min(cardHeight, bounds.height - 40)
+        let w = min(cardWidth, bounds.width - margin.width), h = min(cardHeight, bounds.height - margin.height)
         let at = place(CGSize(width: w, height: h))
         card.frame = CGRect(x: at.x.rounded(), y: at.y.rounded(), width: w, height: h)
         card.layer?.shadowPath = CGPath(roundedRect: card.bounds, cornerWidth: 16, cornerHeight: 16, transform: nil)

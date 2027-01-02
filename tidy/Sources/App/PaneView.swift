@@ -32,6 +32,8 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
     private var all: [Entry] = []
     private var watcher: Watcher?
     private var token = 0
+    /// Names to select once the list arrives. Kept here because a change on disk can start a newer load in between.
+    private var wanted: (path: String, names: Set<String>)?
     private var searching = false
     private var searcher: Searcher?
     private var everywhere = false
@@ -250,6 +252,7 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
     private func load(change: ItemsView.Change, select: [String] = [], scrollTo: Double? = nil) {
         token += 1
         let t = token, path = state.path, hidden = Prefs.hidden, order = self.order, known = Sizes.shared.known
+        if !select.isEmpty { wanted = (path, Set(select)) } else if wanted?.path != path { wanted = nil }
         let isNew = items.folder != path
         if isNew || watcher == nil {
             watcher = Watcher(path) { [weak self] in MainActor.assumeIsolated { self?.diskChanged() } }
@@ -259,6 +262,8 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
         backButton.enabled = !state.back.isEmpty
         forwardButton.enabled = !state.forward.isEmpty
         root?.paneMoved(self)
+        // Loaded again once the question at the start is answered.
+        if Access.asking && Access.isPrivate(path) { return }
         DispatchQueue.global(qos: .userInitiated).async {
             var list: [Entry] = [], problem: FSError?
             do { list = Sorter.sort(try Scan.list(path, hidden: hidden), by: order, folderSizes: known) } catch { problem = error as? FSError }
@@ -268,9 +273,11 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
                 self.failure = problem
                 self.all = list
                 if isNew { self.items.deselect(); self.scroll.contentView.scroll(to: .zero) }
+                let names = self.wanted?.names
+                self.wanted = nil
                 if self.searching { return }
                 self.present(change)
-                if !select.isEmpty { self.items.select(names: Set(select), reveal: scrollTo == nil) }
+                if let names { self.items.select(names: names, reveal: scrollTo == nil) }
                 if let y = scrollTo, y > 0 { self.items.scroll(NSPoint(x: 0, y: y)); self.items.tile() }
                 self.measureFolders()
                 Memory.tidy()
@@ -401,7 +408,7 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
 
     private func measureFolders() {
         // Sorting by size means little without the folders, so they are measured then too.
-        guard !searching, state.look != .columns, order.key == .size || Prefs.folderSizes && state.look == .list else { return }
+        guard !Access.asking, !searching, state.look != .columns, order.key == .size || Prefs.folderSizes && state.look == .list else { return }
         Sizes.shared.want(all.filter { $0.size < 0 && !$0.isLink }.map(\.path), for: self) { [weak self] in self?.sizesArrived() }
     }
     /// Results come in bursts, so they are shown a few times a second at most.
@@ -767,18 +774,9 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
         do { try NSWorkspace.shared.setDesktopImageURL(e.url, for: screen, options: [:]) } catch { Ops.shared.toast(error.localizedDescription, symbol: "exclamationmark.triangle") }
     }
 
-    @objc func pictureJob(_ s: NSMenuItem) {
-        let jobs: [Pictures.Job] = [.jpeg, .png, .half, .rotate], job = jobs[max(0, min(3, s.tag))], paths = current.filter { $0.kind == .image }.map(\.path)
-        Ops.shared.quick("Convert", busy: "Working on \(Format.count(paths.count, "picture"))") {
-            let made = try paths.map { p in try autoreleasepool { try Pictures.run(job, p) } }
-            return (made, UndoRecord(title: "Convert", steps: made.map { .created($0) }))
-        } done: { [weak self] in self?.load(change: .live, select: $0.map(Paths.name)); Memory.release() }
-    }
-    @objc func combinePDF(_ s: Any?) {
-        let paths = current.map(\.path)
-        Ops.shared.quick("Combine", busy: "Making a PDF") { let p = try Pictures.combine(paths); return ([p], UndoRecord(title: "Combine", steps: [.created(p)])) } done: { [weak self] in
-            self?.load(change: .live, select: $0.map(Paths.name)); Memory.release()
-        }
+    /// Selects what a conversion made, unless the person has moved on to another folder.
+    func showMade(_ paths: [String]) {
+        if searching || paths.contains(where: { Paths.parent($0) == state.path }) { load(change: .live, select: paths.map(Paths.name)) }
     }
     @objc func emptyTrash(_ s: Any?) {
         let trash = NSHomeDirectory() + "/.Trash"
@@ -880,6 +878,7 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
         }
         add("Quick Look", #selector(quickLook(_:)), "eye")
         m.addItem(.separator())
+        addConversions(to: m, sel)
         add("Cut", #selector(cut(_:)), "scissors")
         add("Copy", #selector(copy(_:)), "doc.on.doc")
         add("Copy Path", #selector(copyPath(_:)), "link")
@@ -892,12 +891,12 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
         add("Keep on Shelf", #selector(addToShelf(_:)), "tray.and.arrow.down")
         if sel.allSatisfy(\.isFolder) { add("Pin to Sidebar", #selector(addPin(_:)), "pin") }
         if one?.isLink == true { add("Show Original", #selector(revealOriginal(_:)), "arrow.turn.down.right") }
-        if sel.allSatisfy({ $0.kind == .image || $0.kind == .pdf }) {
+        if sel.allSatisfy({ Conversions.pictures.contains($0.ext) || $0.ext == "pdf" }) {
             let sub = NSMenu()
-            if sel.allSatisfy({ $0.kind == .image }) {
-                for (n, t) in ["Convert to JPEG", "Convert to PNG", "Half Size", "Rotate Right"].enumerated() { sub.addItem(withTitle: t, action: #selector(pictureJob(_:)), keyEquivalent: "").tag = n }
+            if sel.allSatisfy({ Conversions.pictures.contains($0.ext) }) {
+                for (n, t) in ["Half Size", "Rotate Right"].enumerated() { sub.addItem(withTitle: t, action: #selector(pictureJob(_:)), keyEquivalent: "").tag = n }
             }
-            if sel.count > 1 || one?.kind == .image { sub.addItem(withTitle: "Combine into PDF", action: #selector(combinePDF(_:)), keyEquivalent: "") }
+            if sel.count > 1 { sub.addItem(withTitle: "Combine into PDF", action: #selector(combinePDF(_:)), keyEquivalent: "") }
             if sub.numberOfItems > 0 { add("Quick Actions", #selector(pictureJob(_:)), "wand.and.stars").submenu = sub }
         }
         if one?.kind == .image { add("Set as Wallpaper", #selector(setWallpaper(_:)), "photo.on.rectangle") }
@@ -925,6 +924,7 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
         #selector(openSelection(_:)), #selector(openInNewTab(_:)), #selector(openInOtherPane(_:)), #selector(rename(_:)), #selector(duplicate(_:)),
         #selector(cut(_:)), #selector(copy(_:)), #selector(moveToTrash(_:)), #selector(deleteNow(_:)), #selector(compress(_:)), #selector(share(_:)),
         #selector(addToShelf(_:)), #selector(quickLook(_:)), #selector(newFolderWithSelection(_:)), #selector(extract(_:)),
+        #selector(convertToPDF(_:)), #selector(convertTo(_:)), #selector(convertAndEdit(_:)),
     ]
 
     func validateMenuItem(_ i: NSMenuItem) -> Bool {
@@ -941,6 +941,9 @@ final class PaneView: Card, ItemsHost, NSMenuItemValidation {
         case #selector(toggleGrouped(_:)): i.state = state.order.grouped ? .on : .off; return true
         case #selector(toggleFoldersFirst(_:)): i.state = state.order.foldersFirst ? .on : .off; return true
         case #selector(extract(_:)): return n > 0 && current.allSatisfy(FileActions.canExtract)
+        case #selector(convertToPDF(_:)): return targets.contains(.pdf)
+        case #selector(convertTo(_:)): return i.hasSubmenu || canConvert(to: i)
+        case #selector(convertAndEdit(_:)): return canEdit
         case #selector(paste(_:)), #selector(pasteMoving(_:)):
             return NSPasteboard.general.availableType(from: [.fileURL, .png, .tiff, .string]) != nil
         case let a?: return n > 0 || !PaneView.onFiles.contains(a)

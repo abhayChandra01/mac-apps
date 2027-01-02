@@ -281,6 +281,8 @@ final class RootView: Box {
     override func supplementalTarget(forAction a: Selector, sender: Any?) -> Any? {
         // While the shelf has the focus, Move to Trash and the like must not reach files selected in the folder beside it.
         if window?.firstResponder is ShelfView && PaneView.onFiles.contains(a) { return nil }
+        // The same goes for an open editor: a shortcut there is never meant for the files behind it.
+        if subviews.contains(where: { $0 is Editor }) { return nil }
         return active.responds(to: a) ? active : super.supplementalTarget(forAction: a, sender: sender)
     }
     override var mouseDownCanMoveWindow: Bool { true }
@@ -471,6 +473,10 @@ final class BrowserWindow: NSWindowController, NSWindowDelegate, NSMenuItemValid
         for top in NSApp.mainMenu?.items ?? [] where top.submenu !== NSApp.windowsMenu {
             for i in top.submenu?.items ?? [] where i.action != nil && !i.isHidden && i.submenu == nil && i.action != #selector(palette(_:)) && i.action != #selector(tabNumber(_:)) {
                 items.append(.init(title: i.title, detail: Menus.keys(i), symbol: i.image == nil ? "command" : "command") { NSApp.sendAction(i.action!, to: i.target, from: i) })
+            }
+            // "Convert To" is a submenu, and its entries need their first words to make sense here.
+            for m in top.submenu?.items ?? [] where m.title == "Convert To" {
+                for i in m.submenu?.items ?? [] where root.active.canConvert(to: i) { items.append(.init(title: "Convert to " + i.title, detail: "", symbol: "command") { NSApp.sendAction(i.action!, to: nil, from: i) }) }
             }
         }
         let home = NSHomeDirectory()

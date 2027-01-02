@@ -34,6 +34,7 @@ import AppKit
         menu("Tidy") { m in
             add(m, "About Tidy", #selector(NSApplication.orderFrontStandardAboutPanel(_:)))
             m.addItem(.separator())
+            add(m, "Access to Files…", #selector(AppDelegate.showAccess(_:)))
             let accent = m.addItem(withTitle: "Accent Color", action: nil, keyEquivalent: ""), sub = NSMenu()
             for a in Theme.accents { sub.addItem(withTitle: a.name, action: #selector(AppDelegate.pickAccent(_:)), keyEquivalent: "") }
             accent.submenu = sub
@@ -64,6 +65,13 @@ import AppKit
             add(m, "Duplicate", #selector(PaneView.duplicate(_:)), "d")
             add(m, "Compress", #selector(PaneView.compress(_:)), "z", [.command, .option])
             add(m, "Extract Here", #selector(PaneView.extract(_:)), "e", [.command, .option])
+            m.addItem(.separator())
+            add(m, "Convert to PDF", #selector(PaneView.convertToPDF(_:)), "p", [.command, .shift])
+            let to = m.addItem(withTitle: "Convert To", action: nil, keyEquivalent: ""), kinds = NSMenu()
+            for t in Target.allCases where t != .pdf { kinds.addItem(withTitle: t.title, action: #selector(PaneView.convertTo(_:)), keyEquivalent: "").representedObject = t.rawValue }
+            to.submenu = kinds
+            add(m, "Convert and Edit…", #selector(PaneView.convertAndEdit(_:)), "e", [.command, .shift])
+            m.addItem(.separator())
             add(m, "Keep on Shelf", #selector(PaneView.addToShelf(_:)), "s")
             add(m, "Share…", #selector(PaneView.share(_:)))
             m.addItem(.separator())

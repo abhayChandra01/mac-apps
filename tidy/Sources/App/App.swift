@@ -33,6 +33,9 @@ import UniformTypeIdentifiers
         #if DRIVER
         Driver.mark("theme")
         #endif
+        #if !DRIVER
+        Access.begin()
+        #endif
         if BrowserWindow.all.isEmpty {
             let w = BrowserWindow.restored()
             #if DRIVER
@@ -43,6 +46,8 @@ import UniformTypeIdentifiers
         NSApp.activate(ignoringOtherApps: true)
         #if DRIVER
         Driver.start()
+        #else
+        Access.askIfNeeded(BrowserWindow.all.last)
         #endif
     }
 
@@ -95,6 +100,11 @@ import UniformTypeIdentifiers
         let w = BrowserWindow(tabs: [TabState(panes: [PaneState(path: from?.root.active.folder ?? NSHomeDirectory())])])
         if let f = from?.window?.frame { w.window?.setFrame(f.offsetBy(dx: 26, dy: -26), display: false) }
         w.showWindow(nil)
+    }
+    @objc func showAccess(_ s: Any?) {
+        let w = BrowserWindow.all.last ?? BrowserWindow.restored()
+        w.showWindow(nil)
+        w.show(AccessSheet())
     }
     @objc func pickAccent(_ s: NSMenuItem) { Prefs.accent = s.title; AppDelegate.retheme() }
     @objc func pickLook(_ s: NSMenuItem) { Prefs.look = s.tag; setLook() }

@@ -197,6 +197,153 @@ import AppKit
         print("stress done")
     }
 
+    static func until(_ seconds: Double = 25, _ ok: () -> Bool) async -> Bool {
+        for _ in 0..<Int(seconds * 20) { if ok() { return true }; await wait(0.05) }
+        return ok()
+    }
+    static func settled() async { _ = await until { Ops.shared.busy == 0 }; await wait(0.5) }
+    static func pagesIn(_ p: String) -> Int { CGPDFDocument(URL(fileURLWithPath: p) as CFURL)?.numberOfPages ?? 0 }
+    static func inside<V: NSView>(_ v: NSView, _ t: V.Type) -> V? { v as? V ?? v.subviews.lazy.compactMap { inside($0, t) }.first }
+    static var editor: Editor? { w.root.subviews.compactMap { $0 as? Editor }.last }
+    static func button(_ tip: String) -> SoftButton? { editor?.card.subviews.compactMap { $0 as? SoftButton }.first { ($0.toolTip == tip || $0.title == tip) && !$0.isHidden } }
+
+    /// Converting and editing, through the same menu commands and mouse moves a person uses.
+    static func converting() async {
+        let home = NSHomeDirectory(), dir = home + "/Convert", fm = FileManager.default
+        try? fm.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        try? "# Trip plan\n\nLeave on **Friday**, back on Monday.\n\n| Day | Place |\n|---|---|\n| Fri | Bergen |\n| Sat | Flåm |\n\n- Boots\n- Rain jacket\n".write(toFile: dir + "/Trip.md", atomically: true, encoding: .utf8)
+        for n in ["Fjord", "Lavender", "Dunes"] { try? fm.copyItem(atPath: home + "/Pictures/\(n).jpg", toPath: dir + "/\(n).jpg") }
+        var box = CGRect(x: 0, y: 0, width: 595, height: 842)
+        let c = CGContext(URL(fileURLWithPath: dir + "/Report.pdf") as CFURL, mediaBox: &box, nil)!
+        for n in 1...9 {
+            c.beginPDFPage(nil)
+            c.setFillColor(CGColor(srgbRed: 0.2 + CGFloat(n) * 0.07, green: 0.45, blue: 0.75 - CGFloat(n) * 0.05, alpha: 1)); c.fill(CGRect(x: 0, y: 742, width: 595, height: 100))
+            for (k, t) in (["Chapter \(n)"] + (1...16).map { "Line \($0) of chapter \(n), with words that can be marked." }).enumerated() {
+                let l = CTLineCreateWithAttributedString(NSAttributedString(string: t, attributes: [.font: NSFont(name: "Helvetica", size: k == 0 ? 26 : 13)!]))
+                c.textPosition = CGPoint(x: 60, y: k == 0 ? 690 : 660 - Double(k) * 26); CTLineDraw(l, c)
+            }
+            c.endPDFPage()
+        }
+        c.closePDF()
+        pane.navigate(dir); pane.setLook(.list); await wait(0.8)
+        print("before converting \(memory())")
+
+        // One click.
+        pick("Trip.md")
+        let titles = pane.contextMenu().items.map(\.title)
+        check(titles.contains("Convert to PDF") && titles.contains("Convert and Edit…"), "the menu offers conversions \(titles)")
+        let t0 = DispatchTime.now().uptimeNanoseconds
+        pane.convertToPDF(nil)
+        check(await until { Paths.exists(dir + "/Trip.pdf") }, "Markdown becomes a PDF")
+        print(String(format: "Markdown to PDF: %.0f ms", ms(t0)))
+        await settled()
+        check(pane.current.map(\.name) == ["Trip.pdf"], "the new file is selected \(pane.current.map(\.name))")
+        await shot("32-converted", delay: 0.1)
+        Ops.shared.undo(); await wait(0.8)
+        check(!Paths.exists(dir + "/Trip.pdf") && Paths.exists(dir + "/Trip.md"), "undo removes it")
+        pick("Fjord.jpg", "Lavender.jpg", "Dunes.jpg")
+        let png = NSMenuItem(); png.representedObject = "png"
+        let t1 = DispatchTime.now().uptimeNanoseconds
+        pane.convertTo(png)
+        check(await until { ["Fjord", "Lavender", "Dunes"].allSatisfy { Paths.exists(dir + "/\($0).png") } }, "three pictures become PNG")
+        print(String(format: "three photos to PNG: %.0f ms", ms(t1)))
+        await settled(); Ops.shared.undo(); await wait(0.8)
+        check(!Paths.exists(dir + "/Fjord.png"), "one undo removes all three")
+
+        // The menu as a person sees it.
+        pick("Fjord.jpg")
+        let menu = pane.contextMenu(), name = "\(out)/33-menu.png"
+        menu.update()
+        let grey = menu.items.filter { !$0.isSeparatorItem && !$0.isEnabled }.map(\.title)
+        check(grey.isEmpty && menu.items.contains { $0.title == "Convert To" }, "nothing in a picture's menu is greyed out \(grey)")
+        let f = w.window!.frame, top = NSScreen.screens[0].frame.maxY - f.maxY
+        let timer = Timer(timeInterval: 1.2, repeats: false) { _ in
+            let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+            p.arguments = ["-x", "-R", "\(Int(f.minX)),\(Int(top)),\(Int(f.width)),\(Int(f.height))", name]
+            try? p.run()
+            while p.isRunning { usleep(20_000) }
+            menu.cancelTrackingWithoutAnimation()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        menu.popUp(positioning: nil, at: CGPoint(x: 260, y: 40), in: pane.items)
+        await wait(0.5)
+
+        // A picture.
+        pane.convertAndEdit(nil); await shot("34-picture", delay: 1.8)
+        guard let pe = editor as? PictureEditor, let crop = inside(pe, CropView.self) else { check(false, "the picture editor opens"); return }
+        check(NSApp.target(forAction: #selector(PaneView.moveToTrash(_:))) == nil, "Move to Trash cannot reach the folder behind an editor")
+        await mouse(screen(crop, CropView.edge, CropView.edge), screen(crop, crop.bounds.width * 0.3, crop.bounds.height * 0.25)); await wait(0.4)
+        check(crop.crop.minX > 0.2 && crop.crop.minY > 0.15 && crop.crop.maxX > 0.99, "dragging a corner crops \(crop.crop)")
+        button("Rotate right")?.action(); await shot("35-picture-cropped", delay: 1.6)
+        NSApp.sendAction(#selector(BrowserWindow.undoFile(_:)), to: nil, from: nil); await wait(0.3)
+        check(crop.crop.minX > 0.2, "undo in the editor takes back the turn only \(crop.crop)")
+        pe.submit()
+        check(await until { Paths.exists(dir + "/Fjord edited.jpg") }, "the edited picture is saved beside the original")
+        await settled()
+        if let s = CGImageSourceCreateWithURL(URL(fileURLWithPath: dir + "/Fjord edited.jpg") as CFURL, nil), let i = CGImageSourceCreateImageAtIndex(s, 0, nil) { check(i.width < 1450 && i.width > 900 && i.height < 1020, "and it is the cropped part \(i.width)×\(i.height)") }
+
+        // A PDF.
+        let before = memory()
+        pick("Report.pdf"); pane.convertAndEdit(nil)
+        guard let ed = editor as? PageEditor, let canvas = inside(ed, PageCanvas.self), let strip = inside(ed, PageStrip.self) else { check(false, "the page editor opens"); return }
+        check(await until { canvas.page != nil }, "the pages load")
+        await shot("36-pages", delay: 1.4)
+        canvas.tool = .highlight; await wait(0.2)
+        // The page is fitted to the height, so places are worked out from it.
+        let h = canvas.bounds.height - 40, s = h / 842, x0 = (canvas.bounds.width - 595 * s) / 2
+        func at(_ x: CGFloat, _ y: CGFloat) -> CGPoint { screen(canvas, x0 + x * s, 20 + (842 - y) * s) }
+        await mouse(at(62, 639), at(300, 587)); await wait(0.8)
+        let hi = canvas.page?.marks.first
+        check(hi?.kind == .highlight && hi?.rects.count == 3 && (hi?.rects.allSatisfy { $0.height < 24 } ?? false), "dragging over text marks its lines \(hi?.rects ?? [])")
+        canvas.tool = .text; await wait(0.2)
+        await mouse([at(330, 705)], drag: false); await wait(0.4)
+        check(w.window!.firstResponder is NSTextView, "a click starts a text")
+        (w.window!.firstResponder as? NSTextView)?.insertText("Looks good", replacementRange: NSRange(location: NSNotFound, length: 0))
+        key(36, "\r"); await wait(0.4)
+        check(canvas.page?.marks.last?.text == "Looks good", "the text stays on the page \(canvas.page?.marks.map(\.text) ?? [])")
+        button("Sign")?.action(); await wait(0.6)
+        let pad = inside(ed, SignPad.self)
+        check(pad != nil, "the first signature is drawn on a pad")
+        pad?.set([(0...40).map { CGPoint(x: 60 + Double($0) * 7, y: 90 + sin(Double($0) / 3) * 34) }, [CGPoint(x: 70, y: 128), CGPoint(x: 200, y: 120), CGPoint(x: 350, y: 126)]])
+        await shot("37-sign", delay: 0.6)
+        pad?.subviews.compactMap { $0 as? SoftButton }.first { $0.title == "Use" }?.action(); await wait(0.5)
+        let sig = canvas.page?.marks.last
+        check(sig?.kind == .ink, "it lands on the page")
+        await mouse(screen(canvas, canvas.bounds.midX, canvas.bounds.midY), at(420, 150)); await wait(0.5)
+        check((canvas.page?.marks.last?.bounds.midY ?? 999) < 260, "and can be dragged into place \(canvas.page?.marks.last?.bounds ?? .zero)")
+        await shot("38-marked", delay: 0.6)
+        // Third page to the top.
+        await mouse(screen(strip, 60, 146 * 2 + 60), screen(strip, 60, 30), middle: { await full("39-reorder") }); await wait(0.9)
+        button("Rotate pages")?.action(); await shot("40-reordered", delay: 1)
+        await wait(0.3)
+        print("page editor open \(memory()), before \(before)")
+        NSApp.sendAction(#selector(BrowserWindow.undoFile(_:)), to: nil, from: nil); await wait(0.4)
+        ed.submit()
+        check(await until { Paths.exists(dir + "/Report edited.pdf") }, "the edited PDF is saved beside the original")
+        await settled()
+        check(pagesIn(dir + "/Report edited.pdf") == 9 && pagesIn(dir + "/Report.pdf") == 9, "all pages are there")
+        check(!((try? fm.contentsOfDirectory(atPath: NSTemporaryDirectory())) ?? []).contains { $0.hasPrefix("tidy-edit-") }, "nothing is left in the temporary folder")
+        pick("Report edited.pdf"); pane.convertAndEdit(nil); await shot("41-saved", delay: 2)
+        editor?.leave(); await wait(0.5)
+        check(editor == nil, "an editor without changes closes at once")
+
+        // Several files at once, and text.
+        pick("Dunes.jpg", "Lavender.jpg", "Report.pdf"); pane.convertAndEdit(nil)
+        check(await until { inside(editor ?? NSView(), PageCanvas.self)?.page != nil }, "pictures and a PDF open together as pages")
+        await shot("42-combined", delay: 1); editor?.leave(); await wait(0.5)
+        pick("Trip.md"); pane.convertAndEdit(nil); await shot("43-text", delay: 1)
+        check(editor is TextEditor, "text opens as text")
+        (w.window!.firstResponder as? NSTextView)?.insertText("New line. ", replacementRange: NSRange(location: 0, length: 0))
+        editor?.leave(); await shot("44-discard", delay: 0.5)
+        check(editor != nil, "changes are not thrown away without asking")
+        editor?.leave(); await wait(0.5)
+        check(editor == nil, "Discard closes it")
+        pick("Trip.md"); NSApp.appearance = NSAppearance(named: .darkAqua); await wait(0.4)
+        pick("Report edited.pdf"); pane.convertAndEdit(nil); await shot("45-dark-pages", delay: 2); editor?.leave()
+        NSApp.appearance = NSAppearance(named: .aqua); await wait(2)
+        print("after converting and editing \(memory())")
+    }
+
     static func run() async {
         let home = NSHomeDirectory(), docs = home + "/Documents"
         setvbuf(stdout, nil, _IOLBF, 0)
@@ -211,6 +358,17 @@ import AppKit
         check(symbolsVisible(), "symbols are drawn")
         if ProcessInfo.processInfo.environment["TIDY_HOLD"] != nil { pane.navigate(docs); await wait(1); print("hold \(memory())"); await wait(ProcessInfo.processInfo.environment["TIDY_HOLD"] == "long" ? 12 : 0.5); print("hold end \(memory())"); return }
         if ProcessInfo.processInfo.environment["TIDY_STRESS"] != nil { await stress(); return }
+        // The question at the start. Private folders wait behind it, so macOS has nothing to ask about yet.
+        check(Access.identity.contains("cdhash") || Access.identity.contains("identifier"), "Tidy knows its signature \(Access.identity)")
+        Access.hold(); w.show(AccessSheet())
+        pane.navigate(docs); await shot("00-access", delay: 1)
+        check(pane.items.folder != docs, "a private folder isn't read before the answer")
+        NSApp.appearance = NSAppearance(named: .darkAqua); await shot("00-access-dark", delay: 0.6)
+        NSApp.appearance = NSAppearance(named: .aqua); await wait(0.3)
+        key(53, "\u{1B}"); await wait(0.8)
+        check(!Access.asking && inside(w.root, AccessSheet.self) == nil && pane.items.folder == docs && pane.items.entries.count > 3, "closing it loads the folder \(pane.items.entries.count)")
+        check(Access.isPrivate(docs + "/A/B") && Access.isPrivate("/Volumes/Disk") && !Access.isPrivate(home) && !Access.isPrivate(home + "/Documents 2"), "which folders wait")
+        Prefs.accessAsked = ""
         pane.navigate(docs)
         await shot("01-list")
         pick("Brand Guide.pdf", "Budget 2026.xlsx", "Contract.docx")
@@ -319,7 +477,14 @@ import AppKit
         await shot("14-newfolder", delay: 0.1)
         (w.window!.firstResponder as? NSTextView)?.insertText("Zebra", replacementRange: NSRange(location: 0, length: 10))
         key(36, "\r"); await wait(0.9)
-        check(Paths.isDirectory(docs + "/Zebra") && pane.current.first?.name == "Zebra", "typed name is applied and stays selected")
+        check(Paths.isDirectory(docs + "/Zebra") && pane.current.first?.name == "Zebra", "typed name is applied and stays selected \(pane.current.map(\.name))")
+        // A change on disk right after must not lose the selection.
+        pick("Notes.md"); pane.duplicate(nil)
+        for n in 0..<12 { await wait(0.05); try? Data().write(to: URL(fileURLWithPath: docs + "/.touch\(n)")) }
+        await wait(0.9)
+        check(pane.current.map(\.name) == ["Notes copy.md"], "the copy is selected even while the folder keeps changing \(pane.current.map(\.name))")
+        for n in 0..<12 { try? FileManager.default.removeItem(atPath: docs + "/.touch\(n)") }
+        Ops.shared.undo(); await wait(0.9)
         pick("Notes.md"); pane.cut(nil)
         check(pane.items.cut.count == 1, "cut marks the file")
         pane.navigate(docs + "/Zebra"); await wait(0.5); pane.paste(nil); await wait(0.9)
@@ -402,6 +567,7 @@ import AppKit
         pane.findDuplicates(nil); await shot("22-duplicates", delay: 1.8)
         check(pane.current.count >= 1 && !pane.current.contains { $0.name == "Dunes.jpg" }, "duplicates preselects the copies")
 
+        await converting()
         pane.navigate(home + "/Pictures"); await wait(0.8); pick("Fjord.jpg"); pane.quickLook(nil); await wait(1.5)
         check(NSApp.windows.contains { $0.className.contains("QLPreviewPanel") && $0.isVisible }, "Quick Look opens")
         await full("23-quicklook")

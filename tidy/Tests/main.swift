@@ -1,6 +1,7 @@
 import CoreGraphics
 import ImageIO
 import Foundation
+import PDFKit
 
 // A plain executable, so the tests need nothing but the compiler. Works in a scratch folder.
 var failures = 0, checks = 0
@@ -242,11 +243,130 @@ do {
     let p = root + "/pic.jpg", dst = CGImageDestinationCreateWithURL(URL(fileURLWithPath: p) as CFURL, "public.jpeg" as CFString, 1, nil)!
     CGImageDestinationAddImage(dst, c.makeImage()!, nil); CGImageDestinationFinalize(dst)
     func image(_ p: String) -> CGImage? { CGImageSourceCreateWithURL(URL(fileURLWithPath: p) as CFURL, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) } }
-    let png = try Pictures.run(.png, p), half = try Pictures.run(.half, p), turned = try Pictures.run(.rotate, p), again = try Pictures.run(.jpeg, p)
-    check(Paths.name(png) == "pic.png" && image(png)?.width == 40 && image(half)?.width == 20 && image(turned)?.height == 40 && Paths.name(again) == "pic 2.jpg", "picture jobs")
-    let pdf = try Pictures.combine([p, half]), both = try Pictures.combine([pdf, p])
-    check(CGPDFDocument(URL(fileURLWithPath: pdf) as CFURL)?.numberOfPages == 2 && CGPDFDocument(URL(fileURLWithPath: both) as CFURL)?.numberOfPages == 3, "combine")
-    check((try? Pictures.run(.png, root + "/dup/s1")) == nil && clean(root), "not a picture")
+    func convert(_ files: [String], _ t: Target, _ set: (inout ConvertJob) -> Void = { _ in }) -> (made: [String], errors: [String]) {
+        var j = ConvertJob(files, to: t), made: [String] = [], errors: [String] = []
+        set(&j)
+        Engine.run(j) { r in if let p = r.path { made.append(p) }; if let e = r.error { errors.append(e) } }
+        return (made, errors)
+    }
+    func pdf(_ p: String?) -> CGPDFDocument? { p.flatMap { CGPDFDocument(URL(fileURLWithPath: $0) as CFURL) } }
+    /// Red, green and blue at a spot measured from 0 to 1 from the top left.
+    func color(_ p: String?, _ x: Double, _ y: Double) -> [Int] {
+        guard let p, let i = image(p), let c = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return [] }
+        c.draw(i, in: CGRect(x: -x * Double(i.width), y: -(1 - y) * Double(i.height), width: Double(i.width), height: Double(i.height)))
+        let d = c.data!.assumingMemoryBound(to: UInt8.self)
+        return [Int(d[0]), Int(d[1]), Int(d[2])]
+    }
+    func isRed(_ c: [Int]) -> Bool { c.count == 3 && c[0] > 180 && c[1] < 90 && c[2] < 90 }
+    func words(_ p: String?) -> String { p.flatMap { PDFDocument(url: URL(fileURLWithPath: $0))?.string } ?? "" }
+
+    // Pictures. The left half of the sample is red and the right half black.
+    let png = convert([p], .png).made.first, again = convert([p], .jpeg).made.first
+    let half = convert([p], .jpeg) { $0.picture = PictureEdit(size: 0.5); $0.suffix = " small" }.made.first
+    let turned = convert([p], .jpeg) { $0.picture = PictureEdit(turn: 1); $0.suffix = " rotated" }.made.first
+    check(png == root + "/pic.png" && image(png!)?.width == 40 && again == root + "/pic 2.jpg", "picture formats")
+    check(half == root + "/pic small.jpg" && image(half ?? "")?.width == 20, "half size")
+    check(turned == root + "/pic rotated.jpg" && image(turned ?? "")?.height == 40 && isRed(color(turned, 0.5, 0.2)) && !isRed(color(turned, 0.5, 0.8)), "a quarter turn clockwise puts the left side on top \(color(turned, 0.5, 0.2))")
+    let cut = convert([p], .png) { $0.picture = PictureEdit(crop: CGRect(x: 0, y: 0, width: 0.25, height: 1)) }.made.first
+    check(image(cut ?? "")?.width == 10 && isRed(color(cut, 0.9, 0.5)), "crop keeps the part asked for")
+    let heic = convert([p], .heic)
+    check(heic.made.count == 1 || heic.errors.first?.contains("HEIC") == true, "HEIC \(heic)")
+    if let h = heic.made.first { check(isRed(color(convert([h], .jpeg).made.first, 0.2, 0.5)), "HEIC back to JPEG") }
+    let clear = CGContext(data: nil, width: 10, height: 10, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    let see = root + "/clear.png", sd = CGImageDestinationCreateWithURL(URL(fileURLWithPath: see) as CFURL, "public.png" as CFString, 1, nil)!
+    CGImageDestinationAddImage(sd, clear.makeImage()!, nil); CGImageDestinationFinalize(sd)
+    check(color(convert([see], .jpeg).made.first, 0.5, 0.5).min() ?? 0 > 240, "clear parts become white in a JPEG")
+    let svg = file("mark.svg", "<svg xmlns='http://www.w3.org/2000/svg' width='40' height='20'><rect width='40' height='20' fill='#e00000'/></svg>")
+    check(isRed(color(convert([svg], .png).made.first, 0.5, 0.5)) && pdf(convert([svg], .pdf).made.first)?.numberOfPages == 1, "SVG")
+    let bad = convert([p, root + "/dup/s1.png", see], .pdf)
+    check(bad.made.count == 2 && bad.errors.count == 1 && clean(root), "one bad file doesn't stop the rest \(bad)")
+    let one = bad.made.first
+    check(pdf(one)?.numberOfPages == 1, "picture to PDF")
+    // A large photo must not grow when it goes into a PDF.
+    let noise = CGContext(data: nil, width: 1200, height: 900, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+    let px = noise.data!.assumingMemoryBound(to: UInt8.self)
+    for k in 0..<(noise.bytesPerRow * 900) { px[k] = UInt8((k &* 2654435761) >> 16 & 255) }
+    let big = root + "/noise.jpg", bd = CGImageDestinationCreateWithURL(URL(fileURLWithPath: big) as CFURL, "public.jpeg" as CFString, 1, nil)!
+    CGImageDestinationAddImage(bd, noise.makeImage()!, nil); CGImageDestinationFinalize(bd)
+    let bigPDF = convert([big], .pdf).made.first, sizes = (Scan.stat(big)?.size ?? 0, Scan.stat(bigPDF ?? "")?.size ?? 0)
+    check(sizes.1 > 0 && sizes.1 < sizes.0 + 20_000, "a photo keeps its size inside a PDF \(sizes)")
+
+    // PDFs
+    let both = convert([one!, p, see], .pdf) { $0.combine = true; $0.name = "Combined" }
+    check(both.made == [root + "/Combined.pdf"] && pdf(both.made.first)?.numberOfPages == 3, "combine \(both)")
+    let shots = convert([both.made[0]], .png).made.first
+    check(shots == root + "/Combined" && names(shots ?? "") == ["Page 01.png", "Page 02.png", "Page 03.png"] && isRed(color(shots.map { $0 + "/Page 01.png" }, 0.2, 0.5)), "a picture for each page \(names(shots ?? ""))")
+    let single = convert([one!], .png).made.first
+    check(Paths.ext(single ?? "") == "png" && !Paths.isDirectory(single ?? "/"), "a single page is a single picture")
+
+    // Text
+    let letter = file("letter.txt", (1...200).map { "Line \($0) of the letter" }.joined(separator: "\n")), lp = convert([letter], .pdf).made.first
+    check((pdf(lp)?.numberOfPages ?? 0) > 2 && words(lp).contains("Line 1 of") && words(lp).contains("Line 200 of"), "text runs over several pages and stays text \(pdf(lp)?.numberOfPages ?? 0)")
+    let typed = convert([letter], .pdf) { var t = TextEdit(); t.text = "Changed words"; t.letter = true; $0.text = t }.made.first
+    check(words(typed).contains("Changed words") && !words(typed).contains("Line 1") && pdf(typed)?.page(at: 1)?.getBoxRect(.mediaBox).width == 612, "edited text and paper")
+    check(words(convert([file("run.swift", "let a = 1\n")], .pdf).made.first).contains("let a = 1"), "code")
+    check(pdf(convert([file("empty.txt", "")], .pdf).made.first)?.numberOfPages == 1, "an empty file is one empty page")
+    let back = convert([lp!], .text).made.first
+    check(read(back ?? "")?.contains("Line 150 of") == true, "PDF to text")
+    let word = convert([lp!], .word).made.first
+    check(read(convert([word ?? ""], .text).made.first ?? "")?.contains("Line 150 of") == true, "PDF to Word, words only")
+    check(words(convert([word ?? ""], .pdf).made.first).contains("Line 150 of"), "Word without Pages")
+    check(convert([one!], .text).errors.first?.contains("scan") == true, "a PDF without text says so")
+    let rtf = file("note.rtf", "{\\rtf1\\ansi {\\b Bold} words}")
+    check(words(convert([rtf], .pdf).made.first).contains("Bold words"), "rich text")
+    check(convert([file("fake.txt", "a\u{0}b\u{0}\u{1}")], .pdf).made.count + convert([root + "/gone.txt"], .pdf).errors.count == 2, "odd and missing files")
+
+    // Markdown and web pages
+    try fm.copyItem(atPath: p, toPath: root + "/shot.jpg")
+    let md = file("read.md", "# Title\n\nSome **bold** and `code` and [a link](https://example.com).\n\n- one\n- two\n  1. inner\n\n| A | B |\n|---|---|\n| x |  |\n| 1 | zed |\n\n```\nlet x = 1 < 2\n```\n\n![shot](shot.jpg)\n\n---\n\n" + (1...120).map { "Paragraph \($0) goes here." }.joined(separator: "\n\n"))
+    let html = Markdown.html(read(md)!, folder: root, size: 11)
+    check(html.contains("<h1>Title</h1>") && html.contains("<strong>bold</strong>") && html.contains("<td>x</td>") && html.contains("<td>zed</td>") && html.contains("1 &lt; 2") && html.contains("data:image/jpeg") && html.contains("<hr>") && html.contains("href=\"https://example.com\""), "Markdown \(html.suffix(5000).prefix(900))")
+    let mp = convert([md], .pdf), mw = words(mp.made.first)
+    check(mp.made.count == 1 && (pdf(mp.made.first)?.numberOfPages ?? 0) > 1 && mw.contains("Title") && mw.contains("Paragraph 120"), "Markdown to PDF \(mp.errors) \(pdf(mp.made.first)?.numberOfPages ?? 0) pages")
+    check((1...120).allSatisfy { mw.components(separatedBy: "Paragraph \($0) goes here.").count == 2 }, "no line is lost or doubled between pages")
+    check(pdf(mp.made.first)?.page(at: 1)?.getBoxRect(.mediaBox).width ?? 0 > 590, "paper size")
+    let hp = convert([file("page.html", "<h1>Hello web</h1><p>Text</p><script>document.body.innerHTML='ran'</script>")], .pdf)
+    check(words(hp.made.first).contains("Hello web"), "web page, scripts off \(hp)")
+    check(Conversions.breaks(height: 250, page: 100, boxes: [(95, 105), (190, 200)]) == [95, 195 - 5, 250], "pages break between lines \(Conversions.breaks(height: 250, page: 100, boxes: [(95, 105), (190, 200)]))")
+
+    // The page editor's changes
+    let src = both.made[0], text = lp!
+    var edits = [PageEdit(file: src, page: 1), PageEdit(file: text, page: 0), PageEdit(file: src, page: 0)]
+    edits[0].turn = 90
+    let b0 = PDFDocument(url: URL(fileURLWithPath: src))!.page(at: 0)!.bounds(for: .cropBox)
+    edits[2].crop = CGRect(x: b0.minX, y: b0.minY, width: b0.width / 4, height: b0.height)
+    var hi = PageMark(kind: .highlight); hi.rects = [CGRect(x: 60, y: 300, width: 200, height: 100)]
+    var note = PageMark(kind: .text); note.text = "Approved"; note.size = 40; note.at = CGPoint(x: 100, y: 600)
+    var sign = PageMark(kind: .ink); sign.strokes = [[CGPoint(x: 300, y: 300), CGPoint(x: 400, y: 300), CGPoint(x: 500, y: 300)]]; sign.width = 12
+    edits[1].marks = [hi, note, sign]
+    let ed = convert([src], .pdf) { $0.pages = edits; $0.name = "Edited" }
+    let out = ed.made.first.flatMap { PDFDocument(url: URL(fileURLWithPath: $0)) }
+    check(out?.pageCount == 3 && out?.page(at: 0)?.rotation == 90 && out?.page(at: 1)?.string?.contains("Line 1 of") == true && abs((out?.page(at: 2)?.bounds(for: .cropBox).width ?? 0) - b0.width / 4) < 1, "reorder, turn, crop and add pages \(ed.errors)")
+    check(PDFDocument(url: URL(fileURLWithPath: src))?.pageCount == 3 && PDFDocument(url: URL(fileURLWithPath: src))?.page(at: 0)?.rotation == 0, "the original PDF is untouched")
+    let pics = convert([ed.made.first ?? ""], .png).made.first ?? ""
+    let paper = TextEdit().paper, tw = Double(paper.width), th = Double(paper.height)
+    let yellow = color(pics + "/Page 02.png", 200 / tw, 1 - 350 / th), ink = color(pics + "/Page 02.png", 400 / tw, 1 - 300 / th)
+    check(yellow.count == 3 && yellow[0] > 220 && yellow[2] < 190, "a highlight is saved \(yellow)")
+    check(ink.count == 3 && ink[0] < 90 && ink[2] < 140, "a signature is saved \(ink)")
+    check(isRed(color(pics + "/Page 01.png", 0.5, 0.2)) && !isRed(color(pics + "/Page 01.png", 0.5, 0.8)), "a turned page is drawn turned")
+    check(isRed(color(pics + "/Page 03.png", 0.9, 0.5)), "a cropped page shows its part")
+    var dark = 0
+    for x in 0..<60 { let c = color(pics + "/Page 02.png", (100 + Double(x) * 2.6) / tw, 1 - 578 / th); if c.count == 3 && c[0] < 110 { dark += 1 } }
+    check(dark > 5, "added text is saved (\(dark) dark spots)")
+    for r in [0, 90, 180, 270] {
+        let box = CGRect(x: 10, y: 20, width: 100, height: 200), s = PageSpace.size(box, r), t = PageSpace.shown(box, r)
+        check(box.applying(t).integral == CGRect(origin: .zero, size: s).integral, "page space at \(r)")
+        check(CGPoint(x: 10, y: 20).applying(t) == [0: CGPoint(x: 0, y: 0), 90: CGPoint(x: 0, y: 100), 180: CGPoint(x: 100, y: 200), 270: CGPoint(x: 200, y: 0)][r]!, "corner at \(r)")
+    }
+
+    // Menus
+    let all: (Suite) -> Bool = { _ in true }, none: (Suite) -> Bool = { _ in false }
+    check(Conversions.targets("jpg", has: none) == [.pdf, .png, .heic] && Conversions.targets("docx", has: none).first == .pdf && Conversions.targets("xlsx", has: none).isEmpty && Conversions.targets("xlsx", has: all).contains(.csv) && Conversions.targets("mp4", has: all).isEmpty, "what is offered")
+    check(Conversions.shared(["jpg", "png"], has: all) == [.pdf, .heic] && Conversions.shared(["jpg", "mp4"], has: all).isEmpty && Conversions.shared(["docx", "jpg"], has: all) == [.pdf], "what a mixed selection shares")
+    check(Conversions.wordsOnly("docx", .pdf, has: none) && !Conversions.wordsOnly("docx", .pdf, has: all) && Conversions.wordsOnly("pdf", .word, has: all), "the menu says when only words survive")
+    let sc = Office.script(app: "/Applications/Pages.app", source: "/tmp/a \"b\" \\c.docx", result: "/tmp/r.pdf", format: "PDF")
+    check(sc.contains("\"/tmp/a \\\"b\\\" \\\\c.docx\""), "names with quotes stay names")
+    check(clean(root), "nothing unfinished is left behind \(names(root).filter { $0.hasPrefix(".") })")
 }
 
 // MARK: Dividers and dates
@@ -320,6 +440,57 @@ if CommandLine.arguments.count > 1 {
         check(!j.errors.isEmpty && Paths.exists(src + "/huge.bin") && !Paths.exists(disk + "/huge.bin"), "full disk is refused up front")
         unlink(src + "/huge.bin")
     }
+}
+
+// MARK: Tables
+do {
+    let d = dir("tables"), text = "Name;Code;Price\n\"Müller; \"\"Max\"\"\";007;12.50\n\n<b>&;+49 170;-3\n"
+    try text.write(toFile: d + "/list.csv", atomically: true, encoding: .utf8)
+    let got = Tables.rows(text, separator: Tables.separator(text, ext: "csv"))
+    check(got == [["Name", "Code", "Price"], ["Müller; \"Max\"", "007", "12.50"], [""], ["<b>&", "+49 170", "-3"]], "CSV with semicolons and quotes \(got)")
+    check(["1", "-2.5", "0.10", "123456789012345"].allSatisfy(Tables.isNumber) && !["", "-", "007", "1.", ".5", "1e5", "+1", "1,5", "1234567890123456", "1.2.3"].contains(where: Tables.isNumber), "numbers and codes are told apart")
+    var made: [ConvertReply] = []
+    Engine.run(ConvertJob([d + "/list.csv"], to: .excel)) { made.append($0) }
+    check(made.first?.path == d + "/list.xlsx", "CSV to Excel without Numbers \(made)")
+    func run(_ tool: String, _ a: [String]) -> (Int32, String) {
+        let p = Process(), out = Pipe(); p.executableURL = URL(fileURLWithPath: tool); p.arguments = a; p.standardOutput = out; p.standardError = out
+        try? p.run(); let s = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self); p.waitUntilExit(); return (p.terminationStatus, s)
+    }
+    let zip = run("/usr/bin/unzip", ["-t", d + "/list.xlsx"])
+    check(zip.0 == 0, "the Excel file is a sound archive \(zip.1)")
+    let sheet = run("/usr/bin/unzip", ["-p", d + "/list.xlsx", "xl/worksheets/sheet1.xml"]).1
+    check((try? XMLDocument(xmlString: sheet)) != nil && sheet.contains("<c r=\"C2\"><v>12.50</v></c>") && sheet.contains("preserve\">007<") && sheet.contains("&lt;b&gt;&amp;") && sheet.contains("<row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Name<"), "its first row is the file's first row, and codes stay text")
+    try? fm.createDirectory(atPath: "/tmp/out", withIntermediateDirectories: true)
+    try? fm.removeItem(atPath: "/tmp/out/list.xlsx"); try? fm.copyItem(atPath: d + "/list.xlsx", toPath: "/tmp/out/list.xlsx")
+    try "a,b,,\n1,\"x,y\",,\n".write(toFile: d + "/wide.csv", atomically: true, encoding: .utf8)
+    Tables.trim(d + "/wide.csv")
+    check(read(d + "/wide.csv") == "a,b\n1,\"x,y\"\n", "empty columns from Numbers are removed")
+    check(Conversions.targets("csv", has: { _ in false }) == [.excel], "CSV to Excel is offered without Numbers")
+    let big = (0..<100_000).map { ["Row \($0)", "\($0)", "0\($0)"] }, t0 = Date()
+    try Tables.workbook(big, sheet: "Big", to: d + "/big.xlsx")
+    print("100,000 rows to Excel: \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
+}
+
+// An app that Tidy opens stays hidden, even when it comes to the front by itself.
+do {
+    let c = NSWorkspace.OpenConfiguration(), edit = URL(fileURLWithPath: "/System/Applications/TextEdit.app")
+    c.activates = false; c.hides = true
+    var app: NSRunningApplication?
+    func wait(_ s: Double, _ until: () -> Bool = { false }) { let e = Date().addingTimeInterval(s); while Date() < e && !until() { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05)) } }
+    NSWorkspace.shared.openApplication(at: edit, configuration: c) { a, _ in DispatchQueue.main.async { app = a } }
+    wait(20) { app != nil }
+    if let app {
+        file("front.txt", "hello")
+        func front() { let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/open"); p.arguments = ["-a", "TextEdit", root + "/front.txt"]; try? p.run(); p.waitUntilExit() }
+        front(); wait(3) { app.isActive }
+        let came = app.isActive
+        let curtain = Curtain()
+        curtain.hide(app); wait(1)
+        front(); wait(2)
+        print("without the curtain the app came to the front: \(came)")
+        check(came && app.isHidden && !app.isActive, "an app that comes to the front is hidden again")
+        curtain.stop(); app.forceTerminate()
+    } else { check(false, "TextEdit opens for the test") }
 }
 
 // MARK: Speed
