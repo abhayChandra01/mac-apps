@@ -96,6 +96,11 @@ import AppKit
         await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in DispatchQueue.global().async { f(); c.resume() } }
     }
 
+    static func places(_ name: String) -> [String] {
+        let home = NSHomeDirectory()
+        return (FileManager.default.enumerator(atPath: home + "/Documents")?.compactMap { $0 as? String } ?? []).filter { Paths.name($0) == name }.map { home + "/Documents/" + $0 }
+    }
+
     /// A slow screenshot in the middle of a drag counts as holding over the folder, and that opens it.
     static func back(_ path: String) async { if pane.folder != path { print("back from \(pane.folder)"); pane.navigate(path); await wait(0.6) } }
 
@@ -394,6 +399,17 @@ import AppKit
         await shot("08-size", delay: 2)
         let sizes = pane.items.entries.map { $0.size < 0 ? Sizes.shared.known[$0.path] ?? -1 : $0.size }
         check(sizes == sizes.sorted(by: >) && (sizes.first ?? 0) > 0 && !sizes.contains(-1), "the Size view lists the biggest first, folders included \(sizes)")
+        check(!pane.items.counting, "every folder has a size")
+        // Every folder inside is known from counting this one, so it opens complete.
+        pane.navigate(docs); await wait(0.25)
+        check(pane.items.folder == docs && !pane.items.counting, "a folder inside opens with its sizes ready")
+        // Without sizes, nothing claims a share of the total.
+        Sizes.shared.forget(under: docs); pane.items.measuredChanged()
+        check(pane.items.counting, "missing sizes are noticed"); await shot("08b-counting", delay: 0)
+        pane.navigate(home); pane.navigate(docs); pane.navigate(home); await wait(0.1); pane.navigate(docs)
+        await wait(1.5)
+        check(pane.items.folder == docs && !pane.items.counting, "going back and forth while counting still finishes"); await shot("08c-counted", delay: 0)
+        pane.navigate(home); await wait(0.6)
         pane.setLook(.list); await wait(0.3)
         check(pane.order.key == .name && pane.items.entries.first?.name == pane.items.entries.sorted { Sorter.natural($0.name, $1.name) < 0 }.first { $0.isFolder }?.name, "leaving the Size view restores the usual order")
         pane.navigate(docs); await wait(0.5)
@@ -506,9 +522,20 @@ import AppKit
         pick("Logo.svg", "Notes.md", "schema.sql"); await wait(0.3)
         await mouse(row("Notes.md"), row("Taxes"), middle: { await full("25-dragging-many") }); await wait(1.2)
         check(Paths.exists(docs + "/Taxes/Notes.md") && Paths.exists(docs + "/Taxes/schema.sql"), "dragging three files moves all of them")
+        print("Notes.md is in \(places("Notes.md"))")
         Ops.shared.undo(); await wait(0.9)
         check(Paths.exists(docs + "/Notes.md") && Paths.exists(docs + "/Logo.svg"), "undo brings all three back")
         await back(docs)
+        // Letting go just before, while and just after the folder underneath springs open.
+        for hold in [0.35, 0.45, 0.5, 0.55, 0.65] {
+            pick("Logo.svg", "Notes.md", "schema.sql"); await wait(0.2)
+            await mouse(row("Notes.md"), row("Taxes"), middle: { await wait(hold) })
+            for _ in 1...60 { if Paths.exists(docs + "/Taxes/Notes.md") && Paths.exists(docs + "/Taxes/schema.sql") { break }; await wait(0.05) }
+            check(places("Notes.md") == [docs + "/Taxes/Notes.md"] && Paths.exists(docs + "/Taxes/schema.sql"), "letting go after \(hold) s lands in the folder, now showing \(pane.folder): \(places("Notes.md"))")
+            await wait(0.4)
+            if !Paths.exists(docs + "/Notes.md") { Ops.shared.undo(); await wait(0.9) }
+            await back(docs)
+        }
         await mouse(row("Notes.md"), row("Taxes"), middle: { await wait(1.3) }); await wait(1.2)
         check(pane.folder == docs + "/Taxes", "holding a drag over a folder opens it")
         check(Paths.exists(docs + "/Taxes/Notes.md") && !Paths.exists(docs + "/Notes.md"), "dropping in the opened folder moves the file there")
