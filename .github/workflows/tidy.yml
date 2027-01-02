@@ -1,0 +1,68 @@
+name: tidy
+on:
+  push:
+    branches: ['claude/project-thread-5228xj', 'claude/project-thread-ditybu']
+    paths: ['tidy/**', '.github/workflows/tidy.yml']
+permissions:
+  contents: write
+concurrency:
+  group: tidy-${{ github.ref_name }}
+  cancel-in-progress: true
+jobs:
+  mac:
+    runs-on: xcode-27
+    timeout-minutes: 18
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and test the file engine
+        run: |
+          cd tidy && mkdir -p /tmp/out build
+          export HOME_DEMO=/Users/Shared/abhay; mkdir -p $HOME_DEMO
+          ./build.sh driver > /tmp/driver.txt 2>&1 & A=$!
+          (swiftc -swift-version 5 -suppress-warnings Tools/demo.swift -o build/demo && ./build/demo $HOME_DEMO) & B=$!
+          (hdiutil create -size 60m -fs APFS -volname TestAPFS /tmp/a.dmg -quiet && hdiutil attach /tmp/a.dmg -quiet
+           hdiutil create -size 60m -fs ExFAT -volname TESTFAT /tmp/f.dmg -quiet && hdiutil attach /tmp/f.dmg -quiet
+           ./build.sh test /Volumes/TestAPFS /Volumes/TESTFAT) > /tmp/tests.txt 2>&1 & C=$!
+          ok=0
+          wait $B || ok=1
+          wait $C || ok=1
+          wait $A || ok=1
+          echo "=== tests"; tail -60 /tmp/tests.txt
+          echo "=== driver build"; grep -E 'error:|Undefined|^ld|While |^[0-9]+\.' /tmp/driver.txt | cut -c1-400 | sort -u | head -80
+          exit $ok
+      - name: Screenshots, memory and speed
+        run: |
+          cd tidy
+          export HOME_DEMO=/Users/Shared/abhay
+          clang -fobjc-arc Tools/vdisplay.m -framework AppKit -o /tmp/vdisplay && (/tmp/vdisplay & sleep 2)
+          (CFFIXED_USER_HOME=$HOME_DEMO TIDY_OUT=/tmp/out ./build/Tidy-driver 2>&1 | tee /tmp/out/driver.log) & D=$!
+          for i in $(seq 300); do sleep 1; kill -0 $D 2>/dev/null || break; done
+          if kill -0 $D 2>/dev/null; then echo TIMEOUT; sample Tidy-driver 1 -file /tmp/out/sample.txt; screencapture -x /tmp/out/zz-stuck.png; pkill Tidy-driver; fi
+          CFFIXED_USER_HOME=$HOME_DEMO TIDY_HOLD=1 ./build/Tidy-driver 2>&1 | grep -E 'hold|idle|symbol|launch' | tee /tmp/out/variants.txt
+          (CFFIXED_USER_HOME=$HOME_DEMO TIDY_HOLD=long ./build/Tidy-driver >/dev/null 2>&1 &) ; sleep 6; P=$(pgrep Tidy-driver)
+          footprint $P > /tmp/out/footprint.txt; vmmap --summary $P > /tmp/out/vmmap.txt 2>&1; heap -sortBySize $P 2>&1 | head -90 > /tmp/out/heap.txt
+          (CFFIXED_USER_HOME=$HOME_DEMO TIDY_STRESS=1 ./build/Tidy-driver 2>&1 | tee /tmp/out/stress.log) & D=$!
+          for i in $(seq 110); do sleep 1; kill -0 $D 2>/dev/null || break; done
+          if kill -0 $D 2>/dev/null; then echo TIMEOUT stress; pkill -f Tidy-driver; fi
+          sleep 3; python3 Tools/crash.py | tee /tmp/out/crash.txt
+          # The walk-through has to reach its end, with every check passing.
+          grep -q 'driver done' /tmp/out/driver.log && grep -q 'stress done' /tmp/out/stress.log && ! grep -h '^FAIL' /tmp/out/driver.log /tmp/out/stress.log && ! grep -q CRASH /tmp/out/crash.txt
+      - name: Release build
+        if: contains(github.event.head_commit.message, '[release]')
+        run: |
+          cd tidy && ./build.sh app && ditto -c -k --keepParent build/Tidy.app /tmp/out/Tidy.zip && ls -la /tmp/out/Tidy.zip
+          codesign -dv --verbose=2 build/Tidy.app 2>&1 | head; lipo -info build/Tidy.app/Contents/MacOS/Tidy
+          for f in 256x256 32x32 16x16; do cp build/AppIcon.iconset/icon_$f.png /tmp/out/icon_$f.png; done
+          pkill vdisplay || true; sleep 1; open -n build/Tidy.app; sleep 5
+          P=$(pgrep -f 'Tidy.app/Contents/MacOS/Tidy' | head -1); echo "release app pid ${P:-not running}"
+          screencapture -x /tmp/out/99-release.png || true
+          footprint $P | grep phys_footprint; kill $P
+      - name: Publish
+        if: always()
+        run: |
+          find /tmp/out -type f -empty -delete
+          ls /tmp/out/* || exit 0
+          gh release delete tidy-ci -y --cleanup-tag || true
+          gh release create tidy-ci /tmp/out/* --prerelease --title "Tidy test output" --notes "Screenshots and logs from the latest run. Replaced every time." --target "$GITHUB_SHA"

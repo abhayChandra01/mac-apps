@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>Tidy</string>
+<key>CFBundleDisplayName</key><string>Tidy</string>
+<!-- The app was first called Folio. The identifier stays, so settings and tabs carry over. -->
+<key>CFBundleIdentifier</key><string>com.abhaychandra.folio</string>
+<key>CFBundleExecutable</key><string>Tidy</string>
+<key>CFBundleIconFile</key><string>AppIcon</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>0.4</string>
+<key>CFBundleVersion</key><string>5</string>
+<key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
+<key>NSHighResolutionCapable</key><true/>
+<key>NSPrincipalClass</key><string>NSApplication</string>
+<key>NSDesktopFolderUsageDescription</key><string>Tidy shows and organizes the files on your Desktop.</string>
+<key>NSDocumentsFolderUsageDescription</key><string>Tidy shows and organizes the files in Documents.</string>
+<key>NSDownloadsFolderUsageDescription</key><string>Tidy shows and organizes the files in Downloads.</string>
+<key>NSRemovableVolumesUsageDescription</key><string>Tidy shows and organizes the files on external disks.</string>
+<key>NSNetworkVolumesUsageDescription</key><string>Tidy shows and organizes the files on network disks.</string>
+<key>CFBundleDocumentTypes</key><array><dict>
+<key>CFBundleTypeName</key><string>Folder</string>
+<key>CFBundleTypeRole</key><string>Viewer</string>
+<key>LSHandlerRank</key><string>Alternate</string>
+<key>LSItemContentTypes</key><array><string>public.folder</string><string>public.volume</string></array>
+</dict></array>
+</dict></plist>
