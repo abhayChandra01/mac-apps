@@ -96,6 +96,11 @@ import AppKit
         await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in DispatchQueue.global().async { f(); c.resume() } }
     }
 
+    static func places(_ name: String) -> [String] {
+        let home = NSHomeDirectory()
+        return (FileManager.default.enumerator(atPath: home + "/Documents")?.compactMap { $0 as? String } ?? []).filter { Paths.name($0) == name }.map { home + "/Documents/" + $0 }
+    }
+
     /// A slow screenshot in the middle of a drag counts as holding over the folder, and that opens it.
     static func back(_ path: String) async { if pane.folder != path { print("back from \(pane.folder)"); pane.navigate(path); await wait(0.6) } }
 
@@ -160,10 +165,6 @@ import AppKit
         print("Reduce Motion on this Mac: \(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion), positions \(seen.map { Int($0) }) at ms \(at)")
         // Moving for the whole time means most looks find it somewhere new. A view that jumps is seen in two places at most.
         check(seen.count >= max(4, min(9, looks / 2 + 1)) && step < 80, "\(what) is animated: \(seen.count) positions in \(looks) looks, largest step \(Int(step)) points a frame")
-    }
-    static func places(_ name: String) -> [String] {
-        let home = NSHomeDirectory()
-        return (FileManager.default.enumerator(atPath: home + "/Documents")?.compactMap { $0 as? String } ?? []).filter { Paths.name($0) == name }.map { home + "/Documents/" + $0 }
     }
     static func row(_ n: String) -> CGPoint {
         guard let i = pane.items.entries.firstIndex(where: { $0.name == n }) else {
