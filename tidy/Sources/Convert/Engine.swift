@@ -62,6 +62,11 @@ enum Engine {
             try Web.pdf(html: Markdown.html(try look.text ?? Words.plain(f), folder: Paths.parent(f), size: look.size), paper: look.paper, to: temp)
             return false
         }
+        if t == .excel, ext == "csv" || ext == "tsv" {
+            let text = try Words.plain(f)
+            try Tables.workbook(Tables.rows(text, separator: Tables.separator(text, ext: ext)), sheet: Paths.split(Paths.name(f), isDir: false).stem, to: temp)
+            return false
+        }
         if let s = Conversions.suite(ext), !(ext == "docx" && (t == .text || job.apps[s.rawValue] == nil)) {
             return try office.export(f, s, t, to: temp)
         }
@@ -77,12 +82,32 @@ enum Engine {
     }
 }
 
+/// Keeps the apps that Tidy opened out of sight. They show their window for every document, and Keynote even comes
+/// to the front, so asking once isn't enough. Apps that were open already are left alone.
+final class Curtain {
+    private let queue = DispatchQueue(label: "tidy.curtain", qos: .userInitiated)
+    private var apps: [NSRunningApplication] = [], timer: DispatchSourceTimer?
+    func hide(_ a: NSRunningApplication) {
+        queue.sync {
+            apps.append(a)
+            guard timer == nil else { return }
+            let t = DispatchSource.makeTimerSource(queue: queue)
+            t.schedule(deadline: .now(), repeating: 0.05)
+            t.setEventHandler { [unowned self] in self.apps.forEach { $0.hide() } }
+            t.resume()
+            timer = t
+        }
+    }
+    func stop() { queue.sync { timer?.cancel(); timer = nil; apps = [] } }
+}
+
 /// Word, Excel and PowerPoint files go through Pages, Numbers and Keynote. They open a private copy, so a document that is
 /// already open there is never touched, and they are closed again only if they weren't running before.
 final class Office {
     private let job: ConvertJob
     private var started: [NSRunningApplication] = []
     private var stop: DispatchSourceSignal?
+    private let curtain = Curtain()
     init(_ job: ConvertJob) { self.job = job }
 
     private static func quote(_ s: String) -> String { "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\"" }
@@ -141,8 +166,10 @@ final class Office {
             guard let first = others.first else { throw FSError("\(name) didn't save a result for \(Paths.name(f)).") }
             made = room + "/" + first
         }
+        let folder = Paths.isDirectory(made)
+        if t == .csv { for p in folder ? ((try? fm.contentsOfDirectory(atPath: made)) ?? []).map({ Paths.join(made, $0) }) : [made] { Tables.trim(p) } }
         try fm.copyItem(atPath: made, toPath: temp)
-        return Paths.isDirectory(made)
+        return folder
     }
 
     private func start(_ app: String, _ id: String, _ name: String) throws {
@@ -157,6 +184,7 @@ final class Office {
         while !done && Date() < end { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05)) }
         guard let running else { throw FSError("\(name) couldn't be opened. \(problem?.localizedDescription ?? "")") }
         started.append(running)
+        curtain.hide(running)
         guard stop == nil else { return }
         // Stopped halfway: an app that Tidy opened closes too.
         signal(SIGTERM, SIG_IGN)
@@ -167,6 +195,7 @@ final class Office {
     }
 
     func finish() {
+        curtain.stop()
         for a in started {
             // Someone may have opened a document of their own in the meantime, which shows as the app being in front.
             if !a.isActive { a.terminate() }

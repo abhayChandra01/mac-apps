@@ -411,6 +411,56 @@ if CommandLine.arguments.count > 1 {
     }
 }
 
+// MARK: Tables
+do {
+    let d = dir("tables"), text = "Name;Code;Price\n\"Müller; \"\"Max\"\"\";007;12.50\n\n<b>&;+49 170;-3\n"
+    try text.write(toFile: d + "/list.csv", atomically: true, encoding: .utf8)
+    let got = Tables.rows(text, separator: Tables.separator(text, ext: "csv"))
+    check(got == [["Name", "Code", "Price"], ["Müller; \"Max\"", "007", "12.50"], [""], ["<b>&", "+49 170", "-3"]], "CSV with semicolons and quotes \(got)")
+    check(["1", "-2.5", "0.10", "123456789012345"].allSatisfy(Tables.isNumber) && !["", "-", "007", "1.", ".5", "1e5", "+1", "1,5", "1234567890123456", "1.2.3"].contains(where: Tables.isNumber), "numbers and codes are told apart")
+    var made: [ConvertReply] = []
+    Engine.run(ConvertJob([d + "/list.csv"], to: .excel)) { made.append($0) }
+    check(made.first?.path == d + "/list.xlsx", "CSV to Excel without Numbers \(made)")
+    func run(_ tool: String, _ a: [String]) -> (Int32, String) {
+        let p = Process(), out = Pipe(); p.executableURL = URL(fileURLWithPath: tool); p.arguments = a; p.standardOutput = out; p.standardError = out
+        try? p.run(); let s = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self); p.waitUntilExit(); return (p.terminationStatus, s)
+    }
+    let zip = run("/usr/bin/unzip", ["-t", d + "/list.xlsx"])
+    check(zip.0 == 0, "the Excel file is a sound archive \(zip.1)")
+    let sheet = run("/usr/bin/unzip", ["-p", d + "/list.xlsx", "xl/worksheets/sheet1.xml"]).1
+    check((try? XMLDocument(xmlString: sheet)) != nil && sheet.contains("<c r=\"C2\"><v>12.50</v></c>") && sheet.contains("preserve\">007<") && sheet.contains("&lt;b&gt;&amp;") && sheet.contains("<row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Name<"), "its first row is the file's first row, and codes stay text")
+    try? fm.createDirectory(atPath: "/tmp/out", withIntermediateDirectories: true)
+    try? fm.removeItem(atPath: "/tmp/out/list.xlsx"); try? fm.copyItem(atPath: d + "/list.xlsx", toPath: "/tmp/out/list.xlsx")
+    try "a,b,,\n1,\"x,y\",,\n".write(toFile: d + "/wide.csv", atomically: true, encoding: .utf8)
+    Tables.trim(d + "/wide.csv")
+    check(read(d + "/wide.csv") == "a,b\n1,\"x,y\"\n", "empty columns from Numbers are removed")
+    check(Conversions.targets("csv", has: { _ in false }) == [.excel], "CSV to Excel is offered without Numbers")
+    let big = (0..<100_000).map { ["Row \($0)", "\($0)", "0\($0)"] }, t0 = Date()
+    try Tables.workbook(big, sheet: "Big", to: d + "/big.xlsx")
+    print("100,000 rows to Excel: \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
+}
+
+// An app that Tidy opens stays hidden, even when it comes to the front by itself.
+do {
+    let c = NSWorkspace.OpenConfiguration(), edit = URL(fileURLWithPath: "/System/Applications/TextEdit.app")
+    c.activates = false; c.hides = true
+    var app: NSRunningApplication?
+    func wait(_ s: Double, _ until: () -> Bool = { false }) { let e = Date().addingTimeInterval(s); while Date() < e && !until() { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05)) } }
+    NSWorkspace.shared.openApplication(at: edit, configuration: c) { a, _ in DispatchQueue.main.async { app = a } }
+    wait(20) { app != nil }
+    if let app {
+        file("front.txt", "hello")
+        func front() { let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/open"); p.arguments = ["-a", "TextEdit", root + "/front.txt"]; try? p.run(); p.waitUntilExit() }
+        front(); wait(3) { app.isActive }
+        let came = app.isActive
+        let curtain = Curtain()
+        curtain.hide(app); wait(1)
+        front(); wait(2)
+        check(app.isHidden && !app.isActive, "an app that comes to the front is hidden again (it came to the front without this: \(came))")
+        curtain.stop(); app.forceTerminate()
+    } else { check(false, "TextEdit opens for the test") }
+}
+
 // MARK: Speed
 do {
     let d = dir("many")

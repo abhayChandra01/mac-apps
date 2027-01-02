@@ -65,7 +65,7 @@ enum Conversions {
         if rich.contains(ext) { return [.pdf, .word, .text] }
         if web.contains(ext) || markdown.contains(ext) { return [.pdf] }
         if let s = suite(ext) {
-            guard has(s) else { return ext == "docx" ? [.pdf, .text] : [] }
+            guard has(s) else { return ext == "docx" ? [.pdf, .text] : ext == "csv" || ext == "tsv" ? [.excel] : [] }
             switch ext {
             case "docx": return [.pdf, .text]
             case "pages": return [.pdf, .word]
