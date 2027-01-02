@@ -52,21 +52,23 @@ do {
     check(all.count == 5 && Scan.measure(d + "/a") == all[d + "/a"] && Scan.sizes(d, cancelled: { true }) == nil, "three levels down, and nothing when cancelled")
 
     final class Pane {}
-    let one = Pane(), two = Pane(), sizes = Sizes()
-    let many = (1...9).map { i -> String in file("sizes/many/\(i)/f", "12345"); return d + "/many/\(i)" }
-    @MainActor func settle(_ ok: @MainActor () -> Bool) -> Bool { let end = Date() + 5; while !ok() && Date() < end { RunLoop.main.run(until: Date() + 0.01) }; return ok() }
-    // Leaving while folders still wait for their turn used to leave them without a size until the app was restarted.
-    for _ in 1...20 { sizes.want(many, for: one) {}; sizes.stop(for: one) }
-    var calls = 0
-    sizes.want(many, for: one) { calls += 1 }
-    check(settle { let k = sizes.known; return many.allSatisfy { k[$0] == 5 } } && calls == 9, "leaving and coming back counts every folder \(sizes.known.count) \(calls)")
-    sizes.forget(under: d)
-    sizes.want(many, for: one) {}; sizes.want([many[0], many[8]], for: two) {}; sizes.stop(for: one)
-    check(settle { let k = sizes.known; return k[many[0]] == 5 && k[many[8]] == 5 }, "one pane leaving does not stop the other")
-    sizes.forget(under: d)
-    sizes.want([d], for: one) {}
-    let done = settle { sizes.known[d] != nil }, k = sizes.known
-    check(done && k[d + "/many"] == 45 && k[d + "/a/b"] == 1_111_000, "counting a folder also gives the folders inside")
+    MainActor.assumeIsolated {
+        let one = Pane(), two = Pane(), sizes = Sizes()
+        let many = (1...9).map { i -> String in file("sizes/many/\(i)/f", "12345"); return d + "/many/\(i)" }
+        @MainActor func settle(_ ok: @MainActor () -> Bool) -> Bool { let end = Date() + 5; while !ok() && Date() < end { RunLoop.main.run(until: Date() + 0.01) }; return ok() }
+        // Leaving while folders still wait for their turn used to leave them without a size until the app was restarted.
+        for _ in 1...20 { sizes.want(many, for: one) {}; sizes.stop(for: one) }
+        var calls = 0
+        sizes.want(many, for: one) { calls += 1 }
+        check(settle { let k = sizes.known; return many.allSatisfy { k[$0] == 5 } } && calls == 9, "leaving and coming back counts every folder \(sizes.known.count) \(calls)")
+        sizes.forget(under: d)
+        sizes.want(many, for: one) {}; sizes.want([many[0], many[8]], for: two) {}; sizes.stop(for: one)
+        check(settle { let k = sizes.known; return k[many[0]] == 5 && k[many[8]] == 5 }, "one pane leaving does not stop the other")
+        sizes.forget(under: d)
+        sizes.want([d], for: one) {}
+        let done = settle { sizes.known[d] != nil }, k = sizes.known
+        check(done && k[d + "/many"] == 45 && k[d + "/a/b"] == 1_111_000, "counting a folder also gives the folders inside")
+    }
 }
 
 // MARK: Sorting and names
